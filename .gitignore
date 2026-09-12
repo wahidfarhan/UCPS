@@ -15,3 +15,8 @@ dist/
 
 # Ignore local config files if they contain local paths/secrets
 zip.ps1
+
+# Ignore temporary test files and backup directories
+test_*.pdf
+backup_*/
+

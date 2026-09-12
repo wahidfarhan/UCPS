@@ -96,8 +96,25 @@ def execute_spooler_print(file_path, file_format, printer_name=None):
     print(f"[SPOOLER] Preparing print execution for {file_format} file to {target_desc}...")
     
     if os_name == "Windows":
-        # Check if SumatraPDF is on system path, otherwise use fallback demonstration log
-        sumatra_path = shutil.which("SumatraPDF.exe")
+        # Search all common Windows installation locations for SumatraPDF.exe
+        app_dir = os.path.dirname(os.path.abspath(__file__))
+        sumatra_path = shutil.which("SumatraPDF.exe") or next((p for p in [
+            os.path.join(app_dir, "SumatraPDF.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\SumatraPDF\SumatraPDF.exe"),
+            r"C:\Program Files\SumatraPDF\SumatraPDF.exe",
+            r"C:\Program Files (x86)\SumatraPDF\SumatraPDF.exe"
+        ] if os.path.exists(p)), None)
+
+        # Validate printer_name against installed local printers
+        if printer_name and local_printers and printer_name not in local_printers:
+            physical_printer = next((p for p in local_printers if not any(v in p.lower() for v in ['pdf', 'onenote', 'xps', 'fax'])), None)
+            if physical_printer:
+                print(f"[SPOOLER WARNING] Target printer '{printer_name}' not installed. Re-routing to physical printer '{physical_printer}'...")
+                printer_name = physical_printer
+            else:
+                print(f"[SPOOLER WARNING] Target printer '{printer_name}' not installed on Windows! Falling back to default printer...")
+                printer_name = None
+
         if sumatra_path:
             if printer_name:
                 cmd = [sumatra_path, "-print-to", printer_name, "-silent", file_path]

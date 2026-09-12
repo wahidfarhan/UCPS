@@ -1,0 +1,1 @@
+asynchronous edge-to-cloud middleware architecture that abstracts heterogeneous printer hardware across Windows and Linux environments without client-side driver installations.

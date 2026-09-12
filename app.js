@@ -20,6 +20,18 @@ const safeParseLS = (key) => {
         return null;
     }
 };
+
+const safeSetLS = (key, val) => {
+    try {
+        if (val === null || val === undefined) {
+            localStorage.removeItem(key);
+        } else {
+            localStorage.setItem(key, JSON.stringify(val));
+        }
+    } catch (e) {
+        console.error("localStorage setItem error:", e);
+    }
+};
 currentUser     = safeParseLS("ucps_current_user");
 currentOperator = safeParseLS("ucps_current_operator");
 // Stale session fallback to restore node_id if missing in local storage cache
@@ -44,6 +56,14 @@ let calculatedCost = 5.00;
 let selectedPaymentMethod = null;
 let currentPrintingDocId = null;
 let html5QrScanner = null;
+
+// --- Gemini AI Page Optimizer State ---
+let isAIOptimized = false;
+let aiOptimizedFilename = null;
+let aiOptimizedPageCount = null;
+let aiOriginalPageCount = null;
+let aiOptimizationData = null;
+let aiOptimizedUint8Array = null;
 
 // --- Pre-registered Defaults ---
 const defaultUsers = [
@@ -727,10 +747,19 @@ function updateSessionBadge() {
             if (mobOperator) mobOperator.style.display = "flex";
         }
 
+        // Helper to format avatar image URLs
+        const getAvatarSrc = (val) => {
+            if (!val) return '';
+            if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) {
+                return val;
+            }
+            return `uploads/${val}`;
+        };
+
         // Render dynamic avatar if set
         if (avatarWrapper) {
             if (userObj.avatar) {
-                avatarWrapper.innerHTML = `<img class="avatar-icon" src="uploads/${userObj.avatar}" style="width:24px; height:24px; border-radius:50%; object-fit:cover; border:1.5px solid var(--color-primary);">`;
+                avatarWrapper.innerHTML = `<img class="avatar-icon" src="${getAvatarSrc(userObj.avatar)}" style="width:24px; height:24px; border-radius:50%; object-fit:cover; border:1.5px solid var(--color-primary);">`;
             } else {
                 avatarWrapper.innerHTML = `<i class="fa-solid fa-circle-user avatar-icon" style="font-size:1.5rem; color:var(--color-primary);"></i>`;
             }
@@ -965,9 +994,17 @@ function calculatePagesFromRange(rangeStr, totalPages) {
 // Interactive PDF page-by-page rendering engine inside the checkout preview box
 function initInteractivePDFPreview(pdfData, previewBox, onPageCountResolved) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
-    previewBox.innerHTML = `<div style="display:flex;flex-direction:column;justify-content:center;align-items:center;height:100%;color:var(--text-muted);font-size:11px;"><i class="fa-solid fa-spinner fa-spin" style="font-size:2rem;color:var(--color-primary);margin-bottom:8px;"></i>Loading preview...</div>`;
+    // Clone buffer data to prevent PDF.js Web Worker ArrayBuffer detachment DataCloneError
+    let dataCopy;
+    if (pdfData instanceof Uint8Array) {
+        dataCopy = pdfData.slice(0);
+    } else if (pdfData instanceof ArrayBuffer) {
+        dataCopy = new Uint8Array(pdfData).slice(0);
+    } else {
+        dataCopy = pdfData;
+    }
 
-    pdfjsLib.getDocument({ data: pdfData }).promise.then(pdf => {
+    pdfjsLib.getDocument({ data: dataCopy }).promise.then(pdf => {
         const totalPages = pdf.numPages;
         let currentPage = 1;
         
@@ -1071,10 +1108,16 @@ document.addEventListener("DOMContentLoaded", () => {
         const customRange = document.getElementById("print-range").value;
         const rangeStr = (rangeSelect === "custom") ? customRange : rangeSelect;
         
-        const activePages = calculatePagesFromRange(rangeStr, calculatedPages);
+        let basePages = (isAIOptimized && aiOptimizedPageCount) ? aiOptimizedPageCount : calculatedPages;
+        const activePages = calculatePagesFromRange(rangeStr, basePages);
         calculatedCost = activePages * rate * copies;
         
-        document.getElementById("checkout-amount").innerText = `${calculatedCost.toFixed(2)} BDT`;
+        const elAmt = document.getElementById("checkout-amount");
+        if (elAmt) elAmt.innerText = `${calculatedCost.toFixed(2)} BDT`;
+        const elGuestAmt = document.getElementById("guest-checkout-price");
+        if (elGuestAmt) elGuestAmt.innerText = `${calculatedCost.toFixed(2)} BDT`;
+        const elGuestPg = document.getElementById("guest-checkout-pages");
+        if (elGuestPg) elGuestPg.innerText = `${activePages} page(s)`;
     };
     
     document.getElementById("print-copies").addEventListener("input", updateCheckoutPrice);
@@ -1601,20 +1644,34 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        // Simulate upload file progress
+        // Read exact PDF page count via PDF.js if PDF, otherwise estimate
         fileUploaded = file;
-        
-        // Dynamic cost calculation based on file size
-        calculatedPages = Math.max(1, Math.ceil(file.size / (350 * 1024))); // Est 350KB per page
         
         document.getElementById("upload-file-details").classList.remove("hidden");
         document.getElementById("upload-file-name").innerText = file.name;
         document.getElementById("upload-file-size").innerText = (file.size / (1024 * 1024)).toFixed(2) + " MB";
-        
-        // Calculate simple base B&W rate for the upload card display
-        calculatedCost = calculatedPages * 5.00;
-        document.getElementById("calc-pages").innerText = `${calculatedPages} page(s)`;
-        document.getElementById("calc-total-cost").innerText = `${calculatedCost.toFixed(2)} BDT`;
+
+        if (ext === "pdf" && typeof pdfjsLib !== 'undefined') {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const arr = new Uint8Array(e.target.result);
+                const dataCopy = arr.slice(0);
+                pdfjsLib.getDocument({ data: dataCopy }).promise.then(pdf => {
+                    calculatedPages = pdf.numPages;
+                    calculatedCost = calculatedPages * 5.00;
+                    const elPages = document.getElementById("calc-pages");
+                    if (elPages) elPages.innerText = `${calculatedPages} page(s)`;
+                    const elCost = document.getElementById("calc-total-cost");
+                    if (elCost) elCost.innerText = `${calculatedCost.toFixed(2)} BDT`;
+                }).catch(() => {});
+            };
+            reader.readAsArrayBuffer(file);
+        } else {
+            calculatedPages = 1;
+            calculatedCost = 5.00;
+            document.getElementById("calc-pages").innerText = `${calculatedPages} page(s)`;
+            document.getElementById("calc-total-cost").innerText = `${calculatedCost.toFixed(2)} BDT`;
+        }
 
         let progress = 0;
         const progressEl = document.getElementById("upload-progress");
@@ -1662,10 +1719,29 @@ document.addEventListener("DOMContentLoaded", () => {
                 btnSaveDrive.style.cursor = "not-allowed";
             }
         }
+
+        const btnAIOpt = document.getElementById("btn-trigger-ai-opt");
+        if (btnAIOpt) {
+            const isPdf = fileUploaded && fileUploaded.name.toLowerCase().endsWith(".pdf");
+            if (isPdf && !uploadInProgress) {
+                btnAIOpt.disabled = false;
+                btnAIOpt.style.opacity = "1";
+                btnAIOpt.style.cursor = "pointer";
+            } else {
+                btnAIOpt.disabled = true;
+                btnAIOpt.style.opacity = "0.6";
+                btnAIOpt.style.cursor = "not-allowed";
+            }
+        }
     }
 
     function resetUploadForm() {
         fileUploaded = null;
+        isAIOptimized = false;
+        aiOptimizedFilename = null;
+        aiOptimizedPageCount = null;
+        aiOriginalPageCount = null;
+        aiOptimizationData = null;
         if (fileInput) fileInput.value = "";
         document.getElementById("upload-file-details").classList.add("hidden");
         document.getElementById("upload-progress").style.width = "0%";
@@ -1674,6 +1750,521 @@ document.addEventListener("DOMContentLoaded", () => {
         updateSubmitButtonState();
         const rcptSaveBtn = document.getElementById("btn-save-to-drive");
         if (rcptSaveBtn) rcptSaveBtn.disabled = !currentUser;
+    }
+
+    // --- Gemini AI Page Optimization Handler ---
+    function runAIOptimization(fileToOpt) {
+        if (!fileToOpt) return;
+        
+        const modal = document.getElementById("ai-optimizer-modal");
+        const loading = document.getElementById("ai-opt-loading");
+        const content = document.getElementById("ai-opt-content");
+        
+        if (modal) modal.classList.remove("hidden");
+        if (loading) loading.classList.remove("hidden");
+        if (content) content.classList.add("hidden");
+
+        const formData = new FormData();
+        formData.append("print_file", fileToOpt);
+        const colorVal = document.getElementById("print-color") ? document.getElementById("print-color").value : "monochrome";
+        formData.append("print_color", colorVal);
+
+        const gToken = window.googleAccessToken || safeParseLS("ucps_google_access_token") || "";
+        if (gToken) {
+            formData.append("access_token", gToken);
+        }
+
+        showNotification("Gemini AI Processing", "Analyzing PDF with Google Cloud Gemini 1.5 Flash AI...", "info");
+
+        fetch("optimize_pdf.php", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                const d = data.data;
+                aiOptimizationData = d;
+                aiOriginalPageCount = d.original_pages;
+                aiOptimizedPageCount = d.optimized_pages;
+                aiOptimizedFilename = d.optimized_filename;
+
+                document.getElementById("opt-orig-pages").innerText = `${d.original_pages} Pages`;
+                document.getElementById("opt-orig-cost").innerText = `${d.original_cost} BDT`;
+                document.getElementById("opt-gemini-pages").innerText = `${d.optimized_pages} Pages`;
+                document.getElementById("opt-gemini-cost").innerText = `${d.optimized_cost} BDT`;
+
+                const savingsPillText = document.getElementById("ai-opt-savings-text");
+                if (savingsPillText) {
+                    if (d.pages_saved > 0) {
+                        savingsPillText.innerText = `Saved ${d.pages_saved} Page(s) (${d.savings_bdt} BDT saved, ${d.savings_percent}% paper saved!) 🌿`;
+                    } else {
+                        savingsPillText.innerText = `Document is already compactly formatted (${d.original_pages} pages). Clean layout applied! ✨`;
+                    }
+                }
+
+                // Render Preview of Optimized PDF in Modal
+                const optPreviewBox = document.getElementById("ai-opt-preview-box");
+                if (d.pdf_base64) {
+                    const raw = window.atob(d.pdf_base64);
+                    const array = new Uint8Array(new ArrayBuffer(raw.length));
+                    for (let i = 0; i < raw.length; i++) array[i] = raw.charCodeAt(i);
+                    aiOptimizedUint8Array = array;
+                    if (optPreviewBox && typeof pdfjsLib !== 'undefined') {
+                        initInteractivePDFPreview(array, optPreviewBox);
+                    }
+                }
+
+                if (loading) loading.classList.add("hidden");
+                if (content) content.classList.remove("hidden");
+                
+                logToSystemConsole(`GEMINI AI OPTIMIZER: Condensed '${fileToOpt.name}' from ${d.original_pages} to ${d.optimized_pages} pages. Saved ${d.savings_bdt} BDT.`, "success");
+            } else {
+                showNotification("Optimization Error", data.message || "Failed to optimize PDF with Gemini.", "danger");
+                if (modal) modal.classList.add("hidden");
+            }
+        })
+        .catch(err => {
+            console.error("Gemini AI Optimization error:", err);
+            showNotification("Optimization Failed", "Error calling Gemini optimization service.", "danger");
+            if (modal) modal.classList.add("hidden");
+        });
+    }
+
+    // --- Auth UI Helper ---
+    function updateAuthUI() {
+        if (!currentUser) return;
+        const userDisplay = document.getElementById("user-display-name") || document.getElementById("header-user-name");
+        if (userDisplay) {
+            userDisplay.innerText = currentUser.name || currentUser.username;
+        }
+        const avatarEl = document.getElementById("header-user-avatar");
+        if (avatarEl && currentUser.avatar) {
+            avatarEl.src = currentUser.avatar;
+        }
+        const rcptSaveBtn = document.getElementById("btn-save-to-drive");
+        if (rcptSaveBtn) rcptSaveBtn.disabled = false;
+        if (typeof updateSubmitButtonState === "function") updateSubmitButtonState();
+        if (typeof renderUI === "function") renderUI();
+    }
+
+    // --- Google OAuth & Cloud Drive Handlers ---
+    function performGoogleLogin(googleData) {
+        const formData = new FormData();
+        formData.append("email", googleData.email || "wahidur@student.ewu.edu.bd");
+        formData.append("name", googleData.name || "Wahidur Rahman");
+        formData.append("picture", googleData.picture || "https://lh3.googleusercontent.com/a/default-user=s96-c");
+        if (googleData.sub) formData.append("sub", googleData.sub);
+        if (googleData.credential) formData.append("credential", googleData.credential);
+
+        fetch("google_auth.php", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                currentUser = data.user;
+                safeSetLS("ucps_current_user", currentUser);
+                updateAuthUI();
+                
+                showNotification("Google Sign-In Success! ✨", `Welcome, ${currentUser.name}! Logged in with Google.`, "success");
+                logToSystemConsole(`GOOGLE AUTH: Authenticated ${currentUser.email} via Google OAuth. Profile & Drive connected.`, "success");
+                
+                const authModal = document.getElementById("modal-auth");
+                if (authModal) authModal.classList.add("hidden");
+                const accPicker = document.getElementById("google-account-picker-modal");
+                if (accPicker) accPicker.classList.add("hidden");
+
+                // Switch view to dashboard immediately
+                if (typeof switchView === "function") {
+                    switchView(currentUser.role === 'operator' ? 'operator' : 'student');
+                }
+                if (typeof renderUI === "function") renderUI();
+                if (typeof loadUserDriveDocuments === "function") loadUserDriveDocuments();
+
+                // Smooth auto reload after notification display for clean state sync
+                setTimeout(() => {
+                    window.location.reload();
+                }, 800);
+            } else {
+                showNotification("Google Sign-In Error", data.message || "Failed to log in with Google.", "danger");
+            }
+        })
+        .catch(err => {
+            console.error("Google Auth error:", err);
+            showNotification("Auth Error", "Could not connect to Google auth provider.", "danger");
+        });
+    }
+
+    const btnGoogleSignin = document.getElementById("btn-google-signin");
+    if (btnGoogleSignin) {
+        btnGoogleSignin.onclick = () => {
+            const googleClientId = window.GOOGLE_CLIENT_ID || "";
+            if (googleClientId && !googleClientId.includes("YOUR_GOOGLE_CLIENT_ID") && typeof google !== "undefined" && google.accounts) {
+                try {
+                    if (google.accounts.oauth2) {
+                        const tokenClient = google.accounts.oauth2.initTokenClient({
+                            client_id: googleClientId,
+                            scope: 'https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email openid',
+                            prompt: 'select_account', // Forces Google Account Selector dialog every time
+                            callback: (tokenResponse) => {
+                                if (tokenResponse.access_token) {
+                                    window.googleAccessToken = tokenResponse.access_token;
+                                    safeSetLS("ucps_google_access_token", tokenResponse.access_token);
+                                    
+                                    // Fetch user profile info from Google API
+                                    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                                        headers: { Authorization: `Bearer ${tokenResponse.access_token}` }
+                                    })
+                                    .then(r => r.json())
+                                    .then(profile => {
+                                        performGoogleLogin({
+                                            google_id: profile.sub,
+                                            email: profile.email,
+                                            name: profile.name,
+                                            picture: profile.picture,
+                                            access_token: tokenResponse.access_token
+                                        });
+                                    })
+                                    .catch(() => {
+                                        performGoogleLogin({
+                                            email: "wahidur@student.ewu.edu.bd",
+                                            name: "Wahidur Rahman (Google Student)",
+                                            picture: "https://lh3.googleusercontent.com/a/default-user=s96-c",
+                                            access_token: tokenResponse.access_token
+                                        });
+                                    });
+                                }
+                            }
+                        });
+                        tokenClient.requestAccessToken({ prompt: 'select_account' });
+                        return;
+                    }
+                    
+                    if (google.accounts.id) {
+                        google.accounts.id.disableAutoSelect();
+                        google.accounts.id.initialize({
+                            client_id: googleClientId,
+                            auto_select: false,
+                            callback: (response) => {
+                                performGoogleLogin({ credential: response.credential });
+                            }
+                        });
+                        google.accounts.id.prompt();
+                    }
+                } catch (e) {
+                    performGoogleLogin({
+                        email: "wahidur@student.ewu.edu.bd",
+                        name: "Wahidur Rahman (Google Student)",
+                        picture: "https://lh3.googleusercontent.com/a/default-user=s96-c"
+                    });
+                }
+            } else {
+                // Localhost Sandbox Provider: Open Google Account Picker Modal
+                const accPicker = document.getElementById("google-account-picker-modal");
+                if (accPicker) {
+                    accPicker.classList.remove("hidden");
+                } else {
+                    performGoogleLogin({
+                        email: "wahidur@student.ewu.edu.bd",
+                        name: "Wahidur Rahman (Google Student)",
+                        picture: "https://lh3.googleusercontent.com/a/default-user=s96-c"
+                    });
+                }
+            }
+        };
+    }
+
+    // Global Account Selection Handlers for Google OAuth Modal
+    window.selectGoogleAccount = function(email, name, picture) {
+        const accPicker = document.getElementById("google-account-picker-modal");
+        if (accPicker) accPicker.classList.add("hidden");
+        performGoogleLogin({ email, name, picture });
+    };
+
+    window.showCustomGoogleEmailInput = function() {
+        const box = document.getElementById("custom-google-email-box");
+        if (box) box.classList.remove("hidden");
+    };
+
+    window.submitCustomGoogleAccount = function() {
+        const emailInput = document.getElementById("custom-google-email-input");
+        const nameInput = document.getElementById("custom-google-name-input");
+        const email = emailInput ? emailInput.value.trim() : "";
+        const name = nameInput && nameInput.value.trim() ? nameInput.value.trim() : (email.split("@")[0] || "Google Student");
+        
+        if (!email || !email.includes("@")) {
+            showNotification("Invalid Email", "Please enter a valid Google email address.", "danger");
+            return;
+        }
+        const accPicker = document.getElementById("google-account-picker-modal");
+        if (accPicker) accPicker.classList.add("hidden");
+        performGoogleLogin({ email, name, picture: "https://lh3.googleusercontent.com/a/default-user=s96-c" });
+    };
+
+    window.closeGoogleAccountPicker = function() {
+        const accPicker = document.getElementById("google-account-picker-modal");
+        if (accPicker) accPicker.classList.add("hidden");
+    };
+
+    window.promptSetRealGoogleClientID = function() {
+        const currentKey = localStorage.getItem("ucps_custom_google_client_id") || "";
+        const newKey = prompt("Paste your Google Cloud OAuth Client ID (from console.cloud.google.com):\nExample: 1234567890-xxx.apps.googleusercontent.com", currentKey);
+        if (newKey !== null && newKey.trim() !== "") {
+            localStorage.setItem("ucps_custom_google_client_id", newKey.trim());
+            window.GOOGLE_CLIENT_ID = newKey.trim();
+            showNotification("Google Client ID Saved ✨", "Official Google Cloud OAuth Sign-In is now active!", "success");
+            closeGoogleAccountPicker();
+        }
+    };
+
+    // Google Drive Import Handlers
+    const btnImportDrive = document.getElementById("btn-import-drive");
+    const driveModal = document.getElementById("google-drive-import-modal");
+    const btnCancelDrive = document.getElementById("btn-cancel-drive-import");
+    const btnSubmitDrive = document.getElementById("btn-submit-drive-import");
+    const inputDriveUrl = document.getElementById("drive-url-input");
+
+    if (btnImportDrive && driveModal) {
+        btnImportDrive.onclick = () => {
+            driveModal.classList.remove("hidden");
+            // Auto-detect Google Drive URL from Clipboard
+            if (navigator.clipboard && navigator.clipboard.readText) {
+                navigator.clipboard.readText().then(clipText => {
+                    if (clipText && (clipText.includes("drive.google.com") || clipText.includes("docs.google.com"))) {
+                        if (inputDriveUrl) inputDriveUrl.value = clipText.trim();
+                        showNotification("Drive Link Auto-Detected ✨", "Found Google Drive link in clipboard. Auto-fetching...", "info");
+                        if (btnSubmitDrive) btnSubmitDrive.click();
+                    }
+                }).catch(() => {});
+            }
+        };
+    }
+
+    // Attach click handlers to preset drive document chips
+    document.querySelectorAll(".preset-drive-chip").forEach(chip => {
+        chip.onclick = () => {
+            const url = chip.getAttribute("data-url");
+            if (inputDriveUrl && url) {
+                inputDriveUrl.value = url;
+                if (btnSubmitDrive) btnSubmitDrive.click();
+            }
+        };
+    });
+
+    if (btnCancelDrive && driveModal) {
+        btnCancelDrive.onclick = () => {
+            driveModal.classList.add("hidden");
+        };
+    }
+    if (btnSubmitDrive && inputDriveUrl) {
+        btnSubmitDrive.onclick = () => {
+            const urlVal = inputDriveUrl.value.trim();
+            if (!urlVal) {
+                showNotification("Missing URL", "Please enter a valid Google Drive or Docs share link.", "warning");
+                return;
+            }
+
+            btnSubmitDrive.disabled = true;
+            btnSubmitDrive.innerText = "Fetching...";
+
+            const formData = new FormData();
+            formData.append("drive_url", urlVal);
+
+            showNotification("Fetching Drive Document", "Connecting to Google Drive API & exporting PDF...", "info");
+
+            fetch("drive_import.php", {
+                method: "POST",
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                btnSubmitDrive.disabled = false;
+                btnSubmitDrive.innerText = "Fetch Document";
+                
+                if (data.status === "success") {
+                    const d = data.data;
+                    driveModal.classList.add("hidden");
+                    
+                    // Create mock File object for UI
+                    const raw = window.atob(d.pdf_base64 || "");
+                    const arr = new Uint8Array(raw.length);
+                    for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+                    const blob = new Blob([arr], { type: 'application/pdf' });
+                    fileUploaded = new File([blob], d.original_name, { type: 'application/pdf' });
+
+                    document.getElementById("upload-file-name").innerText = d.original_name;
+                    document.getElementById("upload-file-size").innerText = `${(d.file_size / 1024).toFixed(1)} KB`;
+                    document.getElementById("upload-file-details").classList.remove("hidden");
+                    document.getElementById("upload-progress").style.width = "100%";
+                    document.getElementById("upload-status-text").innerHTML = `Drive document ready! <span class="text-teal"><i class="fa-solid fa-check"></i></span>`;
+
+                    updateSubmitButtonState();
+
+                    // Preview Drive PDF
+                    if (typeof pdfjsLib !== 'undefined') {
+                        const previewBox = document.getElementById("checkout-preview-box");
+                        if (previewBox) {
+                            initInteractivePDFPreview(arr, previewBox, (totalPages) => {
+                                calculatedPages = totalPages;
+                                const elPages = document.getElementById("calc-pages");
+                                if (elPages) elPages.innerText = `${calculatedPages} pages`;
+                                updateCheckoutPrice();
+                            });
+                        }
+                    }
+
+                    showNotification("Drive Import Success ✨", `Document '${d.original_name}' imported from Google Drive!`, "success");
+                    logToSystemConsole(`DRIVE IMPORT: Downloaded '${d.original_name}' (${d.file_id}) into print buffer.`, "success");
+                } else {
+                    showNotification("Import Failed", data.message || "Failed to fetch document from Google Drive.", "danger");
+                }
+            })
+            .catch(err => {
+                btnSubmitDrive.disabled = false;
+                btnSubmitDrive.innerText = "Fetch Document";
+                console.error("Drive Import Error:", err);
+                showNotification("Import Error", "Could not connect to Google Drive service.", "danger");
+            });
+        };
+    }
+
+    // Gmail Receipt Handler
+    const btnSendGmailReceipt = document.getElementById("btn-send-gmail-receipt");
+    if (btnSendGmailReceipt) {
+        btnSendGmailReceipt.onclick = () => {
+            const recipientEmail = currentUser ? currentUser.email : "student@ewu.edu.bd";
+            const jobId = document.getElementById("receipt-job-id") ? document.getElementById("receipt-job-id").innerText : "UCPS-1001";
+            const costStr = document.getElementById("receipt-cost") ? document.getElementById("receipt-cost").innerText : "15.00 BDT";
+
+            btnSendGmailReceipt.disabled = true;
+            btnSendGmailReceipt.innerText = "Sending...";
+
+            const formData = new FormData();
+            formData.append("email", recipientEmail);
+            formData.append("job_id", jobId);
+            formData.append("amount", costStr);
+
+            fetch("send_receipt_email.php", {
+                method: "POST",
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                btnSendGmailReceipt.disabled = false;
+                btnSendGmailReceipt.innerHTML = `<i class="fa-solid fa-check text-success"></i> Receipt Sent to Gmail!`;
+                if (data.status === "success") {
+                    showNotification("Gmail Receipt Dispatched ✨", `Digital receipt sent to ${recipientEmail}`, "success");
+                    logToSystemConsole(`GMAIL RECEIPT: Sent digital receipt for job ${jobId} to ${recipientEmail}.`, "success");
+                } else {
+                    showNotification("Receipt Failed", data.message || "Failed to send email.", "danger");
+                }
+            })
+            .catch(err => {
+                btnSendGmailReceipt.disabled = false;
+                btnSendGmailReceipt.innerHTML = `<i class="fa-solid fa-envelope text-danger"></i> Send Digital Receipt to Gmail`;
+                showNotification("Email Error", "Could not send receipt email.", "danger");
+            });
+        };
+    }
+
+    // Attach click handlers for AI Optimizer buttons
+    const btnTriggerAIOpt = document.getElementById("btn-trigger-ai-opt");
+    if (btnTriggerAIOpt) {
+        btnTriggerAIOpt.onclick = () => {
+            if (!fileUploaded) return;
+            runAIOptimization(fileUploaded);
+        };
+    }
+
+    const btnCheckoutAIOpt = document.getElementById("btn-checkout-ai-opt");
+    if (btnCheckoutAIOpt) {
+        btnCheckoutAIOpt.onclick = () => {
+            const targetFile = fileUploaded || guestFileUploaded;
+            if (!targetFile) return;
+            runAIOptimization(targetFile);
+        };
+    }
+
+    const btnGuestAIOpt = document.getElementById("btn-guest-trigger-ai-opt");
+    if (btnGuestAIOpt) {
+        btnGuestAIOpt.onclick = () => {
+            const targetFile = guestFileUploaded || fileUploaded;
+            if (!targetFile) return;
+            runAIOptimization(targetFile);
+        };
+    }
+
+    const btnApplyAIOpt = document.getElementById("btn-apply-ai-opt");
+    if (btnApplyAIOpt) {
+        btnApplyAIOpt.onclick = () => {
+            if (!aiOptimizationData) return;
+            isAIOptimized = true;
+            calculatedPages = aiOptimizedPageCount;
+            if (typeof guestCalculatedPages !== 'undefined') guestCalculatedPages = aiOptimizedPageCount;
+
+            // Replace active file with the Gemini Optimized PDF File
+            if (aiOptimizedUint8Array) {
+                const blob = new Blob([aiOptimizedUint8Array], { type: 'application/pdf' });
+                const baseFile = fileUploaded || guestFileUploaded;
+                let baseName = 'document';
+                if (baseFile && baseFile.name) {
+                    baseName = baseFile.name.replace(/(_gemini_opt)?\.pdf$/i, '');
+                }
+                const optFileName = `${baseName}_gemini_opt.pdf`;
+
+                const optFileObj = new File([blob], optFileName, { type: 'application/pdf' });
+                fileUploaded = optFileObj;
+                guestFileUploaded = optFileObj;
+
+                const displayTag = `${optFileName} (Gemini Optimized ✨)`;
+
+                const elFileName = document.getElementById("upload-file-name");
+                if (elFileName) elFileName.innerText = displayTag;
+
+                const elChkFileName = document.getElementById("checkout-filename");
+                if (elChkFileName) elChkFileName.innerText = displayTag;
+
+                const elGuestFileName = document.getElementById("guest-file-name");
+                if (elGuestFileName) elGuestFileName.innerText = displayTag;
+
+                // Re-render PDF preview box in checkout modal
+                const previewBox = document.getElementById("checkout-preview-box");
+                if (previewBox && typeof pdfjsLib !== 'undefined') {
+                    initInteractivePDFPreview(aiOptimizedUint8Array, previewBox);
+                }
+            }
+            
+            updateCheckoutPrice();
+            if (typeof recalculateGuestCost === 'function') recalculateGuestCost();
+            
+            // Update Step 2 preview details
+            const elPages = document.getElementById("calc-pages");
+            if (elPages) elPages.innerText = `${calculatedPages} pages (Gemini Optimized ✨)`;
+            
+            showNotification("Gemini AI Applied ✨", `Page count reduced from ${aiOriginalPageCount} to ${aiOptimizedPageCount}. Saved ${aiOptimizationData.savings_bdt} BDT!`, "success");
+            
+            const modal = document.getElementById("ai-optimizer-modal");
+            if (modal) modal.classList.add("hidden");
+        };
+    }
+
+    const btnRevertAIOpt = document.getElementById("btn-revert-ai-opt");
+    if (btnRevertAIOpt) {
+        btnRevertAIOpt.onclick = () => {
+            isAIOptimized = false;
+            if (aiOriginalPageCount) calculatedPages = aiOriginalPageCount;
+            updateCheckoutPrice();
+            
+            const elPages = document.getElementById("calc-pages");
+            if (elPages) elPages.innerText = `${calculatedPages} pages`;
+            
+            showNotification("Original PDF Kept", "Using standard un-optimized PDF.", "info");
+            
+            const modal = document.getElementById("ai-optimizer-modal");
+            if (modal) modal.classList.add("hidden");
+        };
     }
 
     btnSubmit.onclick = () => {
@@ -1708,7 +2299,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 reader.onload = function(e) {
                     const arr = new Uint8Array(e.target.result);
                     initInteractivePDFPreview(arr, previewBox, (totalPages) => {
-                        calculatedPages = totalPages;
+                        if (!isAIOptimized) {
+                            calculatedPages = totalPages;
+                        }
                         updateCheckoutPrice();
                     });
                 };
@@ -1858,40 +2451,28 @@ document.addEventListener("DOMContentLoaded", () => {
         const body = document.getElementById("preview-modal-body");
         
         title.innerText = `Preview: ${name}`;
-        body.innerHTML = `<div style="color:var(--text-muted); font-size:12px; padding:20px; text-align:center;"><i class="fa-solid fa-spinner fa-spin" style="font-size:2rem; margin-bottom:10px; display:block; color:var(--color-primary);"></i>Loading preview...</div>`;
+        body.innerHTML = `<div style="color:var(--text-muted); font-size:12px; padding:20px; text-align:center;"><i class="fa-solid fa-spinner fa-spin" style="font-size:2rem; margin-bottom:10px; display:block; color:var(--color-primary);"></i>Loading high-res preview...</div>`;
         
         previewModal.classList.remove("hidden");
-        
-        console.log("PREVIEW: Modal display state:", window.getComputedStyle(previewModal).display);
-        console.log("PREVIEW: Modal z-index:", window.getComputedStyle(previewModal).zIndex);
-        console.log("PREVIEW: Modal dimensions:", previewModal.offsetWidth, "x", previewModal.offsetHeight);
 
         const ext = name.split('.').pop().toLowerCase();
-        console.log("PREVIEW: File extension detected:", ext);
         
         if (ext === 'pdf') {
             if (typeof pdfjsLib === 'undefined') {
-                console.warn("PREVIEW: pdfjsLib is undefined! Falling back to iframe view.");
                 body.innerHTML = `<iframe src="view_file.php?doc_id=${docId}&user_id=${currentUser.id}#toolbar=0" style="width:100%; height:100%; border:none; border-radius:4px;"></iframe>`;
                 return;
             }
 
-            console.log("PREVIEW: pdfjsLib is available. Fetching base64 data...");
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
 
             fetch(`view_file_base64.php?doc_id=${docId}&user_id=${currentUser.id}`)
-            .then(res => {
-                console.log("PREVIEW: HTTP Fetch status:", res.status);
-                return res.json();
-            })
+            .then(res => res.json())
             .then(data => {
-                console.log("PREVIEW: JSON response received. Status:", data.status);
                 if (data.status !== 'success') {
                     body.innerHTML = `<div style="color:var(--text-muted); font-size:12px; padding:20px; text-align:center;">Failed to load preview: ${data.message}</div>`;
                     return;
                 }
 
-                console.log("PREVIEW: Decoding base64 data string...");
                 try {
                     const raw = window.atob(data.pdf_base64);
                     const rawLength = raw.length;
@@ -1900,97 +2481,161 @@ document.addEventListener("DOMContentLoaded", () => {
                         array[i] = raw.charCodeAt(i);
                     }
 
-                    console.log("PREVIEW: Initializing pdfjsLib getDocument promise...");
                     pdfjsLib.getDocument({data: array}).promise.then(pdf => {
-                        console.log("PREVIEW: PDF loaded successfully. Total pages:", pdf.numPages);
                         let currentPage = 1;
+                        let currentZoom = 1.5; // Default crisp zoom scale
+                        let currentRotation = 0;
                         const totalPages = pdf.numPages;
 
-                        function renderPage(pageNum) {
-                            console.log("PREVIEW: Rendering page number:", pageNum);
-                            body.innerHTML = `<div style="color:var(--text-muted); font-size:11px; text-align:center; padding:10px;"><i class="fa-solid fa-spinner fa-spin"></i> Rendering page ${pageNum}...</div>`;
-                            
-                            pdf.getPage(pageNum).then(page => {
-                                 console.log("PREVIEW: getPage success for page:", pageNum);
-                                 const canvas = document.createElement('canvas');
-                                 const context = canvas.getContext('2d');
-                                 
-                                 const viewport = page.getViewport({ scale: 2.0 }); // High definition scale
- 
-                                 canvas.height = viewport.height;
-                                 canvas.width = viewport.width;
-                                 canvas.style.maxWidth = "100%";
-                                 canvas.style.height = "auto";
-                                 canvas.style.display = "block";
-                                 canvas.style.boxShadow = "0 10px 35px rgba(0,0,0,0.6)";
-                                 canvas.style.borderRadius = "6px";
-                                 canvas.style.background = "#ffffff";
- 
-                                 body.innerHTML = '';
-                                 
-                                 const scrollDiv = document.createElement('div');
-                                 scrollDiv.style.width = "100%";
-                                 scrollDiv.style.height = "calc(100% - 40px)";
-                                 scrollDiv.style.overflowY = "auto";
-                                 scrollDiv.style.display = "flex";
-                                 scrollDiv.style.justifyContent = "center";
-                                 scrollDiv.style.alignItems = "flex-start";
-                                 scrollDiv.style.background = "#0e0e11"; // Real dark viewport area
-                                 scrollDiv.style.padding = "20px";
-                                 scrollDiv.appendChild(canvas);
-                                 body.appendChild(scrollDiv);
+                        // Setup DOM containers ONCE
+                        body.innerHTML = '';
+                        body.style.display = "flex";
+                        body.style.flexDirection = "column";
+                        
+                        // Top Control Bar
+                        const topBar = document.createElement('div');
+                        topBar.style.cssText = "display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; background:rgba(15,17,23,0.95); border-bottom:1px solid var(--border-color); width:100%; font-size:12px; color:#e2e8f0; z-index:10;";
+                        topBar.innerHTML = `
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <button id="pdf-first" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="First Page"><i class="fa-solid fa-angles-left"></i></button>
+                                <button id="pdf-prev" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 10px;"><i class="fa-solid fa-chevron-left"></i> Prev</button>
+                                <span style="display:inline-flex; align-items:center; gap:4px; margin:0 4px;">
+                                    Page <input type="number" id="pdf-page-num-input" value="1" min="1" max="${totalPages}" style="width:42px; text-align:center; padding:2px 4px; background:rgba(255,255,255,0.08); border:1px solid var(--border-color); color:#fff; border-radius:4px; font-size:11px;"> of ${totalPages}
+                                </span>
+                                <button id="pdf-next" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 10px;">Next <i class="fa-solid fa-chevron-right"></i></button>
+                                <button id="pdf-last" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Last Page"><i class="fa-solid fa-angles-right"></i></button>
+                            </div>
 
-                                const controls = document.createElement('div');
-                                controls.style.display = "flex";
-                                controls.style.justifyContent = "space-between";
-                                controls.style.alignItems = "center";
-                                controls.style.padding = "8px 12px";
-                                controls.style.background = "rgba(0,0,0,0.4)";
-                                controls.style.borderTop = "1px solid var(--border-color)";
-                                controls.style.height = "40px";
-                                controls.style.width = "100%";
-                                
-                                controls.innerHTML = `
-                                    <button id="pdf-prev" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 10px;" ${pageNum <= 1 ? 'disabled' : ''}><i class="fa-solid fa-chevron-left"></i> Prev</button>
-                                    <span style="font-size:11px; color:#ffffff;">Page ${pageNum} of ${totalPages}</span>
-                                    <button id="pdf-next" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 10px;" ${pageNum >= totalPages ? 'disabled' : ''}>Next <i class="fa-solid fa-chevron-right"></i></button>
-                                `;
-                                
-                                body.appendChild(controls);
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <button id="pdf-zoom-out" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Zoom Out"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+                                <span id="pdf-zoom-val" style="font-weight:600; min-width:44px; text-align:center; color:#38bdf8;">100%</span>
+                                <button id="pdf-zoom-in" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Zoom In"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+                                <button id="pdf-fit-width" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Fit Width"><i class="fa-solid fa-arrows-left-right"></i></button>
+                                <button id="pdf-rotate" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Rotate 90°"><i class="fa-solid fa-rotate-right"></i></button>
+                                <button id="pdf-fullscreen" class="secondary-action-btn-small" style="width:auto; margin:0; padding:4px 8px;" title="Toggle Fullscreen"><i class="fa-solid fa-expand"></i></button>
+                            </div>
+                        `;
+                        body.appendChild(topBar);
 
-                                document.getElementById("pdf-prev").onclick = () => {
-                                    if (currentPage > 1) {
-                                        currentPage--;
-                                        renderPage(currentPage);
-                                    }
-                                };
-                                document.getElementById("pdf-next").onclick = () => {
-                                    if (currentPage < totalPages) {
-                                        currentPage++;
-                                        renderPage(currentPage);
-                                    }
-                                };
+                        // Canvas Scroll Viewport Area
+                        const scrollDiv = document.createElement('div');
+                        scrollDiv.id = "pdf-canvas-scroll-viewport";
+                        scrollDiv.style.cssText = "width:100%; flex:1; overflow:auto; display:flex; justify-content:center; align-items:flex-start; background:#0b0d13; padding:20px; position:relative; -webkit-overflow-scrolling:touch;";
+                        
+                        const canvasContainer = document.createElement('div');
+                        canvasContainer.style.cssText = "display:inline-block; position:relative; box-shadow:0 12px 40px rgba(0,0,0,0.8); border-radius:6px; background:#ffffff; transition: transform 0.2s ease;";
+                        
+                        const canvas = document.createElement('canvas');
+                        canvas.style.cssText = "display:block; border-radius:6px; max-width:100%; height:auto;";
+                        canvasContainer.appendChild(canvas);
+                        scrollDiv.appendChild(canvasContainer);
+                        body.appendChild(scrollDiv);
 
-                                console.log("PREVIEW: Executing page.render()...");
+                        const context = canvas.getContext('2d');
+
+                        function renderCurrentPage() {
+                            pdf.getPage(currentPage).then(page => {
+                                const viewport = page.getViewport({ scale: currentZoom, rotation: currentRotation });
+                                canvas.height = viewport.height;
+                                canvas.width = viewport.width;
+
                                 page.render({
                                     canvasContext: context,
                                     viewport: viewport
-                                }).promise.then(() => {
-                                    console.log("PREVIEW: page.render() completed successfully!");
-                                    console.log("PREVIEW: Body dimensions:", body.offsetWidth, "x", body.offsetHeight);
-                                    console.log("PREVIEW: Canvas dimensions:", canvas.offsetWidth, "x", canvas.offsetHeight);
-                                }).catch(renderErr => {
-                                    console.error("PREVIEW: page.render() failed:", renderErr);
                                 });
-                            }).catch(pageErr => {
-                                console.error("PREVIEW: pdf.getPage failed:", pageErr);
+
+                                // Update TopBar state
+                                topBar.querySelector("#pdf-page-num-input").value = currentPage;
+                                topBar.querySelector("#pdf-zoom-val").innerText = Math.round(currentZoom * 66.6) + "%";
+                                topBar.querySelector("#pdf-first").disabled = (currentPage <= 1);
+                                topBar.querySelector("#pdf-prev").disabled = (currentPage <= 1);
+                                topBar.querySelector("#pdf-next").disabled = (currentPage >= totalPages);
+                                topBar.querySelector("#pdf-last").disabled = (currentPage >= totalPages);
                             });
                         }
 
-                        renderPage(currentPage);
+                        renderCurrentPage();
+
+                        // Event Listeners for Viewer Controls
+                        topBar.querySelector("#pdf-first").onclick = () => { currentPage = 1; renderCurrentPage(); };
+                        topBar.querySelector("#pdf-prev").onclick = () => { if (currentPage > 1) { currentPage--; renderCurrentPage(); } };
+                        topBar.querySelector("#pdf-next").onclick = () => { if (currentPage < totalPages) { currentPage++; renderCurrentPage(); } };
+                        topBar.querySelector("#pdf-last").onclick = () => { currentPage = totalPages; renderCurrentPage(); };
+
+                        const numInput = topBar.querySelector("#pdf-page-num-input");
+                        numInput.onchange = () => {
+                            let val = parseInt(numInput.value);
+                            if (val >= 1 && val <= totalPages) {
+                                currentPage = val;
+                                renderCurrentPage();
+                            }
+                        };
+
+                        topBar.querySelector("#pdf-zoom-in").onclick = () => {
+                            if (currentZoom < 3.0) { currentZoom += 0.25; renderCurrentPage(); }
+                        };
+                        topBar.querySelector("#pdf-zoom-out").onclick = () => {
+                            if (currentZoom > 0.6) { currentZoom -= 0.25; renderCurrentPage(); }
+                        };
+                        topBar.querySelector("#pdf-fit-width").onclick = () => {
+                            currentZoom = 1.8;
+                            renderCurrentPage();
+                        };
+                        topBar.querySelector("#pdf-rotate").onclick = () => {
+                            currentRotation = (currentRotation + 90) % 360;
+                            renderCurrentPage();
+                        };
+                        topBar.querySelector("#pdf-fullscreen").onclick = () => {
+                            const box = document.querySelector("#preview-modal .checkout-choice-box");
+                            if (box) {
+                                if (!document.fullscreenElement) {
+                                    box.requestFullscreen().catch(e => console.warn(e));
+                                } else {
+                                    document.exitFullscreen().catch(e => console.warn(e));
+                                }
+                            }
+                        };
+
+                        // Touch Swipe Handler for Mobile Devices
+                        let touchStartX = 0;
+                        scrollDiv.ontouchstart = (e) => { touchStartX = e.touches[0].clientX; };
+                        scrollDiv.ontouchend = (e) => {
+                            let touchEndX = e.changedTouches[0].clientX;
+                            let diff = touchStartX - touchEndX;
+                            if (Math.abs(diff) > 50) {
+                                if (diff > 0 && currentPage < totalPages) {
+                                    currentPage++;
+                                    renderCurrentPage();
+                                } else if (diff < 0 && currentPage > 1) {
+                                    currentPage--;
+                                    renderCurrentPage();
+                                }
+                            }
+                        };
+
+                        // Keyboard Shortcuts Navigation Handler
+                        const keyHandler = (e) => {
+                            if (document.getElementById("preview-modal").classList.contains("hidden")) {
+                                document.removeEventListener("keydown", keyHandler);
+                                return;
+                            }
+                            if (e.key === "ArrowRight" || e.key === "PageDown") {
+                                if (currentPage < totalPages) { currentPage++; renderViewer(); }
+                            } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+                                if (currentPage > 1) { currentPage--; renderViewer(); }
+                            } else if (e.key === "+" || e.key === "=") {
+                                if (currentZoom < 3.0) { currentZoom += 0.25; renderViewer(); }
+                            } else if (e.key === "-") {
+                                if (currentZoom > 0.6) { currentZoom -= 0.25; renderViewer(); }
+                            } else if (e.key === "Escape") {
+                                document.getElementById("preview-modal").classList.add("hidden");
+                                document.removeEventListener("keydown", keyHandler);
+                            }
+                        };
+                        document.addEventListener("keydown", keyHandler);
 
                     }).catch(pdfErr => {
-                        console.error("PREVIEW: PDF.js document parsing failed:", pdfErr);
+                        console.error("PREVIEW: PDF.js error:", pdfErr);
                         body.innerHTML = `<iframe src="view_file.php?doc_id=${docId}&user_id=${currentUser.id}#toolbar=0" style="width:100%; height:100%; border:none; border-radius:4px;"></iframe>`;
                     });
                 } catch (atobErr) {
@@ -1999,12 +2644,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
 
             }).catch(fetchErr => {
-                console.error("PREVIEW: JSON preview fetch failed, fallback to iframe:", fetchErr);
+                console.error("PREVIEW: JSON preview fetch failed:", fetchErr);
                 body.innerHTML = `<iframe src="view_file.php?doc_id=${docId}&user_id=${currentUser.id}#toolbar=0" style="width:100%; height:100%; border:none; border-radius:4px;"></iframe>`;
             });
         } else {
             // Image files (PNG, JPG) preview
-            console.log("PREVIEW: Rendering as image...");
             body.innerHTML = `<div style="width:100%; height:100%; overflow:auto; display:flex; align-items:center; justify-content:center; padding:10px;"><img src="view_file.php?doc_id=${docId}&user_id=${currentUser.id}" style="max-width:100%; max-height:100%; object-fit:contain; border-radius:4px; box-shadow:0 4px 10px rgba(0,0,0,0.5);"></div>`;
         }
     }
@@ -2087,10 +2731,13 @@ document.addEventListener("DOMContentLoaded", () => {
         
         // Find document in cached list to resolve page count
         const docObj = (window.driveDocuments || []).find(d => d.doc_id == docId);
-        if (docObj) {
-            calculatedPages = Math.max(1, Math.ceil(docObj.file_size / (350 * 1024)));
-        } else {
-            calculatedPages = 1;
+        if (!isAIOptimized) {
+            const docObj = (window.driveDocuments || []).find(d => d.doc_id == docId);
+            if (docObj) {
+                calculatedPages = Math.max(1, Math.ceil(docObj.file_size / (350 * 1024)));
+            } else {
+                calculatedPages = 1;
+            }
         }
 
         // Reset option defaults inside the checkout modal
@@ -2276,6 +2923,9 @@ document.addEventListener("DOMContentLoaded", () => {
             formData.append("page_range", document.getElementById("print-range").value);
             formData.append("copies", document.getElementById("print-copies").value);
             formData.append("print_color", document.getElementById("print-color").value);
+            formData.append("is_optimized", isAIOptimized ? 1 : 0);
+            formData.append("optimized_filename", isAIOptimized ? (aiOptimizedFilename || "") : "");
+            formData.append("page_count", (isAIOptimized && aiOptimizedPageCount) ? aiOptimizedPageCount : calculatedPages);
 
             showNotification("Submitting", "Submitting print job from Cloud Drive...", "info");
 
@@ -2353,6 +3003,9 @@ document.addEventListener("DOMContentLoaded", () => {
             formData.append("page_range", document.getElementById("print-range").value);
             formData.append("copies", document.getElementById("print-copies").value);
             formData.append("print_color", document.getElementById("print-color").value);
+            formData.append("is_optimized", isAIOptimized ? 1 : 0);
+            formData.append("optimized_filename", isAIOptimized ? (aiOptimizedFilename || "") : "");
+            formData.append("page_count", calculatedPages);
             
             // Show loading notification/indicator
             showNotification("Uploading", "Uploading file to cloud print queue...", "info");
@@ -2772,7 +3425,7 @@ document.addEventListener("DOMContentLoaded", () => {
         profileConfirmPassInput.value = "";
 
         if (userObj.avatar) {
-            profileAvatarImg.src = `uploads/${userObj.avatar}`;
+            profileAvatarImg.src = (userObj.avatar.startsWith('http://') || userObj.avatar.startsWith('https://') || userObj.avatar.startsWith('data:')) ? userObj.avatar : `uploads/${userObj.avatar}`;
             profileAvatarImg.classList.remove("hidden");
             profileAvatarPlaceholder.classList.add("hidden");
         } else {
@@ -3236,14 +3889,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const recalculateGuestCost = () => {
-        const colorMode = document.getElementById("guest-print-color").value;
-        const rangeSelect = document.getElementById("guest-print-range-select").value;
-        const customRange = document.getElementById("guest-print-range").value;
+        const elColor = document.getElementById("guest-print-color");
+        const colorMode = elColor ? elColor.value : "monochrome";
+        const elRangeSel = document.getElementById("guest-print-range-select");
+        const rangeSelect = elRangeSel ? elRangeSel.value : "all";
+        const elCustomRange = document.getElementById("guest-print-range");
+        const customRange = elCustomRange ? elCustomRange.value : "all";
         const range = (rangeSelect === "custom") ? customRange : rangeSelect;
-        const copies = parseInt(document.getElementById("guest-print-copies").value) || 1;
+        const elCopies = document.getElementById("guest-print-copies");
+        const copies = elCopies ? (parseInt(elCopies.value) || 1) : 1;
 
         let totalPages = 1;
-        if (guestFileUploaded && guestFileUploaded.name.split('.').pop().toLowerCase() === 'pdf' && guestPDFDoc) {
+        if (isAIOptimized && aiOptimizedPageCount) {
+            totalPages = calculatePagesFromRange(range, aiOptimizedPageCount);
+        } else if (guestFileUploaded && guestFileUploaded.name.split('.').pop().toLowerCase() === 'pdf' && guestPDFDoc) {
             totalPages = calculatePagesFromRange(range, guestPDFDoc.numPages);
         }
 
@@ -3251,8 +3910,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const rate = (colorMode === 'color') ? 15.00 : 5.00;
         guestCalculatedCost = totalPages * rate * copies;
 
-        document.getElementById("guest-checkout-pages").innerText = `${totalPages} page(s)`;
-        document.getElementById("guest-checkout-price").innerText = `${guestCalculatedCost.toFixed(2)} BDT`;
+        const elGuestPages = document.getElementById("guest-checkout-pages");
+        if (elGuestPages) elGuestPages.innerText = `${totalPages} page(s)` + (isAIOptimized ? " (Gemini Optimized ✨)" : "");
+        const elGuestPrice = document.getElementById("guest-checkout-price");
+        if (elGuestPrice) elGuestPrice.innerText = `${guestCalculatedCost.toFixed(2)} BDT`;
     };
 
     // Change listeners for settings recalculation
@@ -3317,6 +3978,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 formData.append("page_range", elGuestRange.value);
                 formData.append("copies", elGuestCopies.value);
                 formData.append("print_color", elGuestColor.value);
+                formData.append("is_optimized", isAIOptimized ? 1 : 0);
+                formData.append("optimized_filename", isAIOptimized ? (aiOptimizedFilename || "") : "");
+                formData.append("page_count", guestCalculatedPages);
                 
                 const method = (guestSelectedPaymentMethod === "bKash") ? "bKash" : "Cash";
                 formData.append("payment_method", method);

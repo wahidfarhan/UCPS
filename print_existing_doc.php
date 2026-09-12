@@ -64,9 +64,16 @@ try {
     $copies = isset($_POST['copies']) ? max(1, intval($_POST['copies'])) : 1;
     $print_color = $_POST['print_color'] ?? 'monochrome';
 
-    // Mock estimation: 1 page per 350KB, minimum 1 page
-    $file_size = intval($doc['file_size'] ?? 1);
-    $pages = max(1, ceil($file_size / (350 * 1024)));
+    // Page count resolution (use passed page_count or estimate)
+    if (isset($_POST['page_count']) && intval($_POST['page_count']) > 0) {
+        $pages = intval($_POST['page_count']);
+    } else {
+        $file_size = intval($doc['file_size'] ?? 1);
+        $pages = max(1, ceil($file_size / (350 * 1024)));
+    }
+    $is_optimized = isset($_POST['is_optimized']) ? intval($_POST['is_optimized']) : 0;
+    $optimized_filename = $_POST['optimized_filename'] ?? null;
+
     $rate_per_page = ($print_color === 'color') ? 15.00 : 5.00; // 15 BDT for Color, 5 BDT for B&W
     $price = $pages * $rate_per_page * $copies;
 
@@ -74,8 +81,8 @@ try {
 
     // 4. Insert to print_jobs queue
     $stmt_insert = $pdo->prepare("
-        INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?)
+        INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color, is_optimized, optimized_filename)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?)
     ");
     $stmt_insert->execute([
         $job_uuid,
@@ -83,13 +90,15 @@ try {
         $printer_id,
         $doc['original_filename'],
         $doc['secure_filename'],
-        $doc['file_format'],
+        strtoupper(pathinfo($doc['secure_filename'], PATHINFO_EXTENSION)),
         $price,
         $payment_status,
         $page_size,
         $page_range,
         $copies,
-        $print_color
+        $print_color,
+        $is_optimized,
+        $optimized_filename
     ]);
 
     echo json_encode([

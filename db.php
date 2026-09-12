@@ -80,7 +80,9 @@ try {
         'page_size' => "TEXT DEFAULT 'A4'",
         'page_range' => "TEXT DEFAULT 'all'",
         'copies' => "INTEGER DEFAULT 1",
-        'print_color' => "TEXT DEFAULT 'monochrome'"
+        'print_color' => "TEXT DEFAULT 'monochrome'",
+        'is_optimized' => "INTEGER DEFAULT 0",
+        'optimized_filename' => "TEXT DEFAULT NULL"
     ];
     foreach ($columns_to_add as $col => $definition) {
         $check = $pdo->query("PRAGMA table_info(print_jobs)");
@@ -96,17 +98,17 @@ try {
         }
     }
 
-    // Add avatar column to users table if missing
+    // Add avatar & google_id column to users table if missing
     $check_users = $pdo->query("PRAGMA table_info(users)");
-    $avatar_exists = false;
+    $user_cols = [];
     while ($row = $check_users->fetch()) {
-        if ($row['name'] === 'avatar') {
-            $avatar_exists = true;
-            break;
-        }
+        $user_cols[] = $row['name'];
     }
-    if (!$avatar_exists) {
+    if (!in_array('avatar', $user_cols)) {
         $pdo->exec("ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT NULL");
+    }
+    if (!in_array('google_id', $user_cols)) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN google_id TEXT DEFAULT NULL");
     }
 
     // Add last_ping column to printers table if missing
@@ -131,8 +133,19 @@ try {
         file_format TEXT NOT NULL,
         file_size INTEGER DEFAULT 0,
         uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        drive_file_id TEXT DEFAULT NULL,
         FOREIGN KEY (user_id) REFERENCES users(user_id)
     )");
+
+    // Add drive_file_id column if missing in user_documents
+    $check_docs = $pdo->query("PRAGMA table_info(user_documents)");
+    $doc_cols = [];
+    while ($row = $check_docs->fetch()) {
+        $doc_cols[] = $row['name'];
+    }
+    if (!in_array('drive_file_id', $doc_cols)) {
+        $pdo->exec("ALTER TABLE user_documents ADD COLUMN drive_file_id TEXT DEFAULT NULL");
+    }
 
     // 5. System Logs Table (Real-Time print spooler mirror log)
     $pdo->exec("CREATE TABLE IF NOT EXISTS system_logs (
