@@ -122,10 +122,16 @@ if (move_uploaded_file($file['tmp_name'], $target_path)) {
         $page_range = $_POST['page_range'] ?? 'all';
         $copies = isset($_POST['copies']) ? max(1, intval($_POST['copies'])) : 1;
         $print_color = $_POST['print_color'] ?? 'monochrome';
+        $is_optimized = isset($_POST['is_optimized']) ? intval($_POST['is_optimized']) : 0;
+        $optimized_filename = $_POST['optimized_filename'] ?? null;
 
         // Calculate dynamic page count and price
         $file_size_bytes = $file['size'];
-        $pages = max(1, ceil($file_size_bytes / (500 * 1024))); // 1 page per 500KB, min 1
+        if (isset($_POST['page_count']) && intval($_POST['page_count']) > 0) {
+            $pages = intval($_POST['page_count']);
+        } else {
+            $pages = max(1, ceil($file_size_bytes / (500 * 1024))); // 1 page per 500KB, min 1
+        }
         $rate_per_page = ($print_color === 'color') ? 15.00 : 5.00; // 15 BDT for Color, 5 BDT for B&W
         $price = $pages * $rate_per_page * $copies;
 
@@ -135,10 +141,10 @@ if (move_uploaded_file($file['tmp_name'], $target_path)) {
 
         // 7. Insert to database queue with billing columns
         $stmt_insert = $pdo->prepare(
-            "INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?)"
+            "INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color, is_optimized, optimized_filename) 
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?)"
         );
-        $stmt_insert->execute([$job_uuid, $user_id, $printer_id, $filename, $secure_filename, strtoupper($ext), $price, $payment_status, $page_size, $page_range, $copies, $print_color]);
+        $stmt_insert->execute([$job_uuid, $user_id, $printer_id, $filename, $secure_filename, strtoupper($ext), $price, $payment_status, $page_size, $page_range, $copies, $print_color, $is_optimized, $optimized_filename]);
 
         // 8. Return response
         echo json_encode([

@@ -28,7 +28,7 @@ try {
     // 1. SELECT oldest job (atomic database lock)
     if ($node_id) {
         $stmt = $pdo->prepare(
-            "SELECT j.job_id, j.job_uuid, j.secure_filename, j.file_format, p.printer_name, j.printer_id, j.page_size, j.page_range, j.copies, j.print_color
+            "SELECT j.job_id, j.job_uuid, j.secure_filename, j.file_format, p.printer_name, j.printer_id, j.page_size, j.page_range, j.copies, j.print_color, j.is_optimized, j.optimized_filename
              FROM print_jobs j
              JOIN printers p ON j.printer_id = p.printer_id
              WHERE p.location LIKE ? AND p.status != 'Offline' AND j.status = 'Pending' AND j.payment_status != 'Unpaid'
@@ -38,7 +38,7 @@ try {
         $stmt->execute(["%(" . $node_id . ")%"]);
     } else {
         $stmt = $pdo->prepare(
-            "SELECT j.job_id, j.job_uuid, j.secure_filename, j.file_format, p.printer_name, j.printer_id, j.page_size, j.page_range, j.copies, j.print_color
+            "SELECT j.job_id, j.job_uuid, j.secure_filename, j.file_format, p.printer_name, j.printer_id, j.page_size, j.page_range, j.copies, j.print_color, j.is_optimized, j.optimized_filename
              FROM print_jobs j
              JOIN printers p ON j.printer_id = p.printer_id
              WHERE j.printer_id = ? AND p.status != 'Offline' AND j.status = 'Pending' AND j.payment_status != 'Unpaid'
@@ -61,12 +61,19 @@ try {
         // Commit transaction to release row lock
         $pdo->commit();
 
+        $opt_file_path = __DIR__ . '/uploads/' . ($job['optimized_filename'] ?? '');
+        $file_to_print = ($job['is_optimized'] == 1 && !empty($job['optimized_filename']) && file_exists($opt_file_path)) 
+            ? $job['optimized_filename'] 
+            : $job['secure_filename'];
+
         echo json_encode([
             "status" => "found",
             "job" => [
                 "job_id" => $job['job_id'],
                 "job_uuid" => $job['job_uuid'],
-                "filename" => $job['secure_filename'],
+                "filename" => $file_to_print,
+                "original_filename" => $job['secure_filename'],
+                "is_optimized" => $job['is_optimized'],
                 "format" => $job['file_format'],
                 "printer_name" => $job['printer_name'],
                 "printer_id" => $job['printer_id'],

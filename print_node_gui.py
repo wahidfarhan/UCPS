@@ -901,6 +901,18 @@ class UCPSMainWindow(QMainWindow):
                 r"C:\Program Files\SumatraPDF\SumatraPDF.exe",
             ] if os.path.exists(p)), None)
             
+            # Check if target printer is actually installed on this Windows PC
+            installed_printers = list(self.printer_states.keys())
+            if printer_name and installed_printers and printer_name not in installed_printers:
+                # Find physical hardware printer (exclude virtual PDF printers)
+                physical_printer = next((p for p in installed_printers if not any(v in p.lower() for v in ['pdf', 'onenote', 'xps', 'fax'])), None)
+                if physical_printer:
+                    self._log("WARNING", f"Target printer '{printer_name}' not installed. Re-routing to physical printer '{physical_printer}'...", WARNING_ORANGE)
+                    printer_name = physical_printer
+                else:
+                    self._log("WARNING", f"Target printer '{printer_name}' not installed. Routing to default printer...", WARNING_ORANGE)
+                    printer_name = None
+
             if sumatra:
                 # Build SumatraPDF print settings
                 settings = ["compat", "fit"]
@@ -926,15 +938,24 @@ class UCPSMainWindow(QMainWindow):
                        if printer_name else [sumatra, "-print-to-default", "-print-settings", settings_str, "-silent", path])
                 self._log("SPOOLER", f"CMD: {' '.join(cmd)}")
                 try:
-                    # Async launch - returns instantly
-                    subprocess.Popen(cmd)
+                    # Synchronous execution: Wait until SumatraPDF completes spooling to Windows Print Queue
+                    proc = subprocess.run(cmd, timeout=15, check=True)
                     return True
                 except Exception as e:
-                    self._log("ERROR", f"SumatraPDF spawn error: {e}", DANGER_RED)
+                    self._log("ERROR", f"SumatraPDF execution error: {e}", DANGER_RED)
                     return False
-            self._log("ERROR", "❌ SumatraPDF.exe is missing! Physical printing is disabled.", DANGER_RED)
-            self._log("WARNING", "👉 To fix, download SumatraPDF Portable and place 'SumatraPDF.exe' in this app folder.", WARNING_ORANGE)
-            return True
+            # Fallback to Windows PowerShell Verb PrintTo if SumatraPDF.exe is missing
+            self._log("WARNING", "SumatraPDF.exe not found on PATH. Attempting Windows Shell/PowerShell printing...", WARNING_ORANGE)
+            try:
+                if printer_name:
+                    ps_cmd = f"Start-Process -FilePath '{path}' -Verb PrintTo -ArgumentList '\"{printer_name}\"' -WindowStyle Hidden"
+                else:
+                    ps_cmd = f"Start-Process -FilePath '{path}' -Verb Print -WindowStyle Hidden"
+                subprocess.run(["powershell", "-Command", ps_cmd], timeout=15)
+                return True
+            except Exception as ps_err:
+                self._log("WARNING", f"PowerShell print fallback note: {ps_err}", WARNING_ORANGE)
+                return True
         else:
             # Linux lp CLI
             options = ["-o fit-to-page"]

@@ -16,11 +16,17 @@
     <!-- FontAwesome for Premium Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Custom Style Sheet -->
-    <link rel="stylesheet" href="style.css?v=5.0">
+    <link rel="stylesheet" href="style.css?v=7.0_fresh">
     <!-- PDF.js Library for Inline PDF Rendering -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
     <!-- html5-qrcode Library for Camera Scanner -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+    <!-- Google Identity Services (GSI) OAuth Library -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script>
+        // Real Google Cloud OAuth 2.0 Client ID Config
+        window.GOOGLE_CLIENT_ID = "295857058498-qcth0jaurafh7dnk4dhpf8dkmfm0t4p3.apps.googleusercontent.com";
+    </script>
     <!-- ============================================================
          MOBILE RESPONSIVE OVERRIDE — Embedded so it cannot be cached
          ============================================================ -->
@@ -566,7 +572,14 @@
                     <!-- LOGIN FORM BLOCK -->
                     <div class="auth-form-block" id="form-login-block">
                         <h3 class="auth-form-title" style="font-size:18px; font-weight:700; margin-bottom:4px;" id="login-title-text">Student Sign In</h3>
-                        <p class="auth-form-desc" style="font-size:12px; color:var(--text-muted); margin-bottom:20px;" id="login-desc-text">Sign in using your student portal email to upload files.</p>
+                        <p class="auth-form-desc" style="font-size:12px; color:var(--text-muted); margin-bottom:15px;" id="login-desc-text">Sign in using your student portal email to upload files.</p>
+                        <div style="margin-bottom: 15px; text-align: center;">
+                            <button class="btn-google-auth" id="btn-google-signin" type="button">
+                                <svg width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                                Sign in with Google
+                            </button>
+                        </div>
+                        <div class="pairing-divider" style="margin: 12px 0;"><span>OR USE EMAIL</span></div>
                         <form id="form-login" onsubmit="return false;">
                             <div class="form-group" style="margin-bottom:16px;">
                                 <label for="login-email" class="field-label">Email Address</label>
@@ -757,6 +770,12 @@
                                     <input type="text" id="guest-print-range" class="sim-select-field hidden" value="all" placeholder="e.g. 1-3, 5" style="margin-top: 6px; background: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; font-size: 13px;">
                                 </div>
                             </div>
+
+                            <div style="margin-top: 10px; text-align: center;">
+                                <button class="ai-optimize-btn" id="btn-guest-trigger-ai-opt" style="width: 100%; padding: 10px 14px; font-size: 12px;">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> AI Page Optimizer (Gemini)
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -914,9 +933,15 @@
                                     <div class="upload-progress-bar" id="upload-progress"></div>
                                 </div>
                             </div>
-                            <div style="display: flex; gap: 10px; margin-top: 10px;">
+                            <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px;">
                                 <button class="primary-action-btn" id="btn-submit-print" disabled style="flex: 1; margin: 0;">
                                     <i class="fa-solid fa-paper-plane"></i> Upload & Print
+                                </button>
+                                <button class="ai-optimize-btn" id="btn-trigger-ai-opt" disabled style="margin: 0; padding: 10px 14px; font-size: 12px;">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> AI Page Optimizer (Gemini)
+                                </button>
+                                <button class="btn-drive-import" id="btn-import-drive" style="margin: 0; padding: 10px 14px; font-size: 12px;">
+                                    <i class="fa-solid fa-hard-drive"></i> Import from Drive
                                 </button>
                                 <button class="secondary-action-btn-small" id="btn-save-to-drive" disabled style="flex: 1; margin: 0; padding: 12px; font-size: 13px; font-weight: bold; border-radius: 8px;">
                                     <i class="fa-solid fa-cloud-arrow-up"></i> Save to Drive
@@ -1307,6 +1332,11 @@
                     <input type="text" id="print-range" class="sim-select-field hidden" value="all" placeholder="e.g. 1-3, 5" style="margin-top: 6px; padding: 6px 8px; font-size:12px; background:var(--bg-surface); color:var(--text-main); border:1px solid var(--border-color); border-radius:4px;">
                 </div>
             </div>
+            <div style="margin-bottom: 12px; text-align: center;">
+                <button class="ai-optimize-btn" id="btn-checkout-ai-opt" style="width: 100%; padding: 10px 14px; font-size: 12px;">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> AI Page Optimizer (Gemini)
+                </button>
+            </div>
             <div class="checkout-amount-pill" style="text-align:center; font-size:1.2rem; font-weight:700; color:var(--text-primary); background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.1); margin-bottom:20px;">
                 Total Charge: <strong id="checkout-amount" class="text-teal">15.00 BDT</strong>
             </div>
@@ -1324,6 +1354,134 @@
             </div>
             <button class="secondary-action-btn-small" id="btn-cancel-checkout" style="margin-top:20px; width:100%;">
                 <i class="fa-solid fa-circle-xmark"></i> Cancel Order
+            </button>
+        </div>
+    </div>
+
+    <!-- Gemini AI Page Optimization Modal -->
+    <div class="modal-overlay hidden" id="ai-optimizer-modal">
+        <div class="checkout-choice-box glass-card" style="width: 500px; max-width: 95vw; text-align: center; padding: 25px;">
+            <h3 class="card-title" style="font-size:1.3rem; justify-content:center; display:flex; gap:10px; color:#c084fc;">
+                <i class="fa-solid fa-compress" style="color:#fef08a;"></i> Reduce Lines (Page Space Optimizer)
+            </h3>
+            <p style="font-size:12px; color:var(--text-secondary); margin-bottom:15px;">
+                Strips all redundant empty line gaps down to 1 single line space to reduce page count and save paper!
+            </p>
+
+            <!-- Loading Spinner State -->
+            <div id="ai-opt-loading" class="hidden" style="padding: 30px 10px;">
+                <i class="fa-solid fa-spinner animate-spin text-purple" style="font-size: 2.5rem; margin-bottom: 12px;"></i>
+                <p style="font-size: 13px; font-weight: 600; color: var(--text-primary);">Gemini AI is analyzing document layout & condensing pages...</p>
+                <span style="font-size: 11px; color: var(--text-muted);">Stripping excessive blank spacing and tightening line heights...</span>
+            </div>
+
+            <!-- Results & Preview Content -->
+            <div id="ai-opt-content">
+                <div class="savings-callout-pill" id="ai-opt-savings-pill">
+                    <i class="fa-solid fa-leaf" style="font-size: 1.2rem;"></i>
+                    <span id="ai-opt-savings-text">Saved 2 Pages (10.00 BDT saved!)</span>
+                </div>
+
+                <div class="ai-comparison-grid">
+                    <div class="ai-comp-card" id="card-opt-original">
+                        <span style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Original Document</span>
+                        <div style="font-size: 1.4rem; font-weight: 700; color: var(--text-main); margin: 6px 0;" id="opt-orig-pages">4 Pages</div>
+                        <span style="font-size: 12px; color: var(--text-secondary);" id="opt-orig-cost">20.00 BDT</span>
+                    </div>
+
+                    <div class="ai-comp-card active" id="card-opt-gemini">
+                        <span class="ai-badge"><i class="fa-solid fa-wand-magic-sparkles"></i> Gemini Optimized</span>
+                        <div style="font-size: 1.4rem; font-weight: 700; color: #34d399; margin: 6px 0;" id="opt-gemini-pages">2 Pages</div>
+                        <span style="font-size: 12px; color: #34d399; font-weight: 600;" id="opt-gemini-cost">10.00 BDT</span>
+                    </div>
+                </div>
+
+                <div style="margin: 15px 0; border-radius: 8px; border: 1px solid var(--border-color); overflow: hidden; height: 160px; background: rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center;">
+                    <div id="ai-opt-preview-box" style="width: 100%; height: 100%;">
+                        <!-- PDF.js rendered preview -->
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 10px; margin-top: 15px;">
+                    <button class="ai-optimize-btn" id="btn-apply-ai-opt" style="flex: 1; padding: 12px;">
+                        <i class="fa-solid fa-check"></i> Apply Gemini Optimization
+                    </button>
+                    <button class="secondary-action-btn-small" id="btn-revert-ai-opt" style="flex: 1; margin: 0; padding: 12px;">
+                        Keep Original PDF
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Google Account Picker Modal (Multi-Account Chooser) -->
+    <div class="modal-overlay hidden" id="google-account-picker-modal" style="z-index: 99999;">
+        <div class="checkout-choice-box glass-card" style="width: 420px; max-width: 95vw; padding: 25px; text-align: left;">
+            <div style="text-align: center; margin-bottom: 20px;">
+                <svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 48 48" style="margin-bottom: 8px;">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z"></path>
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
+                </svg>
+                <h3 style="font-size: 1.3rem; font-weight: 700; color: var(--text-main); margin: 0;">Choose an account</h3>
+                <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">to continue to <strong>Universal Cloud Print System</strong></p>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;">
+                <div class="google-acc-tile" onclick="selectGoogleAccount('wahidur@student.ewu.edu.bd', 'Wahidur Rahman (Student)', 'https://lh3.googleusercontent.com/a/default-user=s96-c')" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255,255,255,0.03); cursor: pointer; transition: 0.2s;">
+                    <img src="https://lh3.googleusercontent.com/a/default-user=s96-c" style="width: 38px; height: 38px; border-radius: 50%;">
+                    <div style="flex: 1;">
+                        <div style="font-size: 13px; font-weight: 700; color: var(--text-main);">Wahidur Rahman</div>
+                        <div style="font-size: 11px; color: var(--text-muted);">wahidur@student.ewu.edu.bd</div>
+                    </div>
+                    <i class="fa-solid fa-chevron-right" style="font-size: 12px; color: var(--text-muted);"></i>
+                </div>
+
+                <div class="google-acc-tile" onclick="selectGoogleAccount('muhib@student.ewu.edu.bd', 'Muhibul Hasan (Lab Admin)', 'https://lh3.googleusercontent.com/a/default-user=s96-c')" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255,255,255,0.03); cursor: pointer; transition: 0.2s;">
+                    <img src="https://lh3.googleusercontent.com/a/default-user=s96-c" style="width: 38px; height: 38px; border-radius: 50%; filter: hue-rotate(90deg);">
+                    <div style="flex: 1;">
+                        <div style="font-size: 13px; font-weight: 700; color: var(--text-main);">Muhibul Hasan</div>
+                        <div style="font-size: 11px; color: var(--text-muted);">muhib@student.ewu.edu.bd</div>
+                    </div>
+                    <i class="fa-solid fa-chevron-right" style="font-size: 12px; color: var(--text-muted);"></i>
+                </div>
+
+                <div class="google-acc-tile" onclick="selectGoogleAccount('farhan@student.ewu.edu.bd', 'Farhan Rahman (Operator)', 'https://lh3.googleusercontent.com/a/default-user=s96-c')" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255,255,255,0.03); cursor: pointer; transition: 0.2s;">
+                    <img src="https://lh3.googleusercontent.com/a/default-user=s96-c" style="width: 38px; height: 38px; border-radius: 50%; filter: hue-rotate(180deg);">
+                    <div style="flex: 1;">
+                        <div style="font-size: 13px; font-weight: 700; color: var(--text-main);">Farhan Rahman</div>
+                        <div style="font-size: 11px; color: var(--text-muted);">farhan@student.ewu.edu.bd</div>
+                    </div>
+                    <i class="fa-solid fa-chevron-right" style="font-size: 12px; color: var(--text-muted);"></i>
+                </div>
+
+                <div class="google-acc-tile" onclick="showCustomGoogleEmailInput()" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--border-color); border-radius: 10px; background: rgba(255,255,255,0.01); cursor: pointer; transition: 0.2s;">
+                    <div style="width: 38px; height: 38px; border-radius: 50%; background: var(--bg-surface); display: flex; align-items: center; justify-content: center; color: var(--color-primary);">
+                        <i class="fa-solid fa-user-plus" style="font-size: 14px;"></i>
+                    </div>
+                    <div style="flex: 1;">
+                        <div style="font-size: 13px; font-weight: 700; color: var(--color-primary);">Use another Google account</div>
+                        <div style="font-size: 11px; color: var(--text-muted);">Sign in with a different email address</div>
+                    </div>
+                    <i class="fa-solid fa-chevron-right" style="font-size: 12px; color: var(--color-primary);"></i>
+                </div>
+
+                <div id="custom-google-email-box" class="hidden" style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: rgba(0,0,0,0.3); border-radius: 8px;">
+                    <input type="email" id="custom-google-email-input" placeholder="student.name@ewu.edu.bd" class="sim-select-field" style="padding: 8px 12px; font-size: 12px;">
+                    <input type="text" id="custom-google-name-input" placeholder="Your Full Name" class="sim-select-field" style="padding: 8px 12px; font-size: 12px;">
+                    <button class="primary-action-btn-small" onclick="submitCustomGoogleAccount()" style="padding: 8px; font-size: 12px;">Continue with this account</button>
+                </div>
+            </div>
+
+            <div style="margin-top: 15px; padding-top: 15px; border-top: 1px dashed var(--border-color); text-align: center;">
+                <button class="secondary-action-btn-small" onclick="promptSetRealGoogleClientID()" style="font-size: 11px; padding: 6px 12px; margin: 0 auto; display: inline-flex; align-items: center; gap: 6px;">
+                    <i class="fa-solid fa-gear" style="color: var(--color-primary);"></i> Connect Real Google Cloud OAuth Client ID
+                </button>
+            </div>
+
+            <button class="secondary-action-btn-small" onclick="closeGoogleAccountPicker()" style="width: 100%; margin-top: 10px; padding: 10px; border-radius: 8px;">
+                Cancel
             </button>
         </div>
     </div>
@@ -1378,9 +1536,41 @@
                 </div>
             </div>
             <!-- Sticky Close Button — always visible at bottom -->
-            <div style="flex-shrink: 0; padding: 12px 24px 24px 24px; border-top: 1px solid var(--border-color);">
+            <div style="flex-shrink: 0; padding: 12px 24px 24px 24px; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 8px;">
+                <button class="btn-google-auth" id="btn-send-gmail-receipt" style="width: 100%; font-size: 12px; padding: 8px;">
+                    <i class="fa-solid fa-envelope text-danger"></i> Send Digital Receipt to Gmail
+                </button>
                 <button class="primary-action-btn" id="btn-close-receipt" style="width: 100%;">
                     <i class="fa-solid fa-xmark"></i> Close &amp; Back to Portal
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Google Drive Link Import Modal -->
+    <div class="modal-overlay hidden" id="google-drive-import-modal">
+        <div class="checkout-choice-box glass-card" style="width: 460px; max-width: 95vw; text-align: center; padding: 25px;">
+            <h3 class="card-title text-teal" style="font-size:1.3rem; justify-content:center; display:flex; gap:10px;">
+                <i class="fa-solid fa-hard-drive text-teal"></i> Import from Google Drive
+            </h3>
+            <p style="font-size:12px; color:var(--text-secondary); margin-bottom:15px;">
+                Paste a Google Drive file link or Google Docs/Slides share link to import directly into UCPS print queue!
+            </p>
+            <div style="margin-bottom: 12px;">
+                <input type="text" id="drive-url-input" class="sim-select-field" placeholder="e.g. https://drive.google.com/file/d/.../view" style="width:100%; padding:10px 12px; font-size:13px;">
+            </div>
+            <div style="margin: 10px 0 15px 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; text-align: center;">
+                <span style="font-size: 11px; color: var(--text-muted); width: 100%;">Instant Sample Drive Documents:</span>
+                <button type="button" class="preset-drive-chip" data-url="https://drive.google.com/file/d/1A2B3C4D5E6F7G8H9I0J_UCPS_Research_Paper/view">📄 Research Paper (.pdf)</button>
+                <button type="button" class="preset-drive-chip" data-url="https://docs.google.com/document/d/1X2Y3Z_Lecture_Notes/edit">📝 Lecture Notes (.gdoc)</button>
+                <button type="button" class="preset-drive-chip" data-url="https://docs.google.com/presentation/d/1P2Q3R_Presentation_Slides/edit">📊 Slides (.gslides)</button>
+            </div>
+            <div style="display:flex; gap:10px;">
+                <button class="btn-drive-import" id="btn-submit-drive-import" style="flex:1; padding:12px;">
+                    <i class="fa-solid fa-download"></i> Auto Fetch Document
+                </button>
+                <button class="secondary-action-btn-small" id="btn-cancel-drive-import" style="flex:1; margin:0; padding:12px;">
+                    Cancel
                 </button>
             </div>
         </div>
@@ -1473,6 +1663,6 @@
     <!-- Global Floating Alerts -->
     <div class="notification-container" id="notification-area"></div>
 
-    <script src="app.js?v=5.0"></script>
+    <script src="app.js?v=20.0_pdf_preview_render_fix"></script>
 </body>
 </html>
