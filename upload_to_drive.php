@@ -58,15 +58,19 @@ if (!in_array($real_mime, $allowed_mimes)) {
     exit;
 }
 
+if (!ucps_check_user_quota($user_id, $file['size'], $pdo)) {
+    http_response_code(400);
+    echo json_encode(["status" => "error", "message" => "Quota Exceeded: Your 50MB Cloud Drive storage limit has been reached."]);
+    exit;
+}
+
+$file_hash = hash_file('sha256', $file['tmp_name']);
 $hash = hash('sha256', uniqid($filename, true));
 $secure_filename = date('Ymd') . '_' . substr($hash, 0, 16) . '.' . $ext;
 
-$upload_dir = __DIR__ . '/uploads/';
-if (!file_exists($upload_dir)) {
-    mkdir($upload_dir, 0755, true);
-}
-
+$upload_dir = ucps_get_storage_dir('drive', $user_id);
 $target_path = $upload_dir . $secure_filename;
+$relative_path = 'drive/user_' . intval($user_id) . '/' . $secure_filename;
 
 $raw_file_bytes = file_get_contents($file['tmp_name']);
 $encrypted_file_bytes = ucps_encrypt_data($raw_file_bytes);
@@ -76,10 +80,11 @@ if (file_put_contents($target_path, $encrypted_file_bytes) !== false) {
 
     try {
         $stmt = $pdo->prepare("
-            INSERT INTO user_documents (user_id, original_filename, secure_filename, file_format, file_size)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_documents (user_id, original_filename, secure_filename, file_format, file_size, file_path, file_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         ");
-        $stmt->execute([$user_id, $filename, $secure_filename, strtoupper($ext), $file['size']]);
+        $stmt->execute([$user_id, $filename, $secure_filename, strtoupper($ext), $file['size'], $relative_path, $file_hash]);
+
 
         echo json_encode([
             "status" => "success",

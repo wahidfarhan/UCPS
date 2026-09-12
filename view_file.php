@@ -26,13 +26,18 @@ try {
         exit;
     }
 
-    $filepath = __DIR__ . '/uploads/' . $doc['secure_filename'];
+    $filepath = !empty($doc['file_path']) ? (__DIR__ . '/uploads/' . $doc['file_path']) : (__DIR__ . '/uploads/' . $doc['secure_filename']);
+
+    if (!file_exists($filepath)) {
+        $filepath = __DIR__ . '/uploads/' . $doc['secure_filename'];
+    }
 
     if (!file_exists($filepath)) {
         http_response_code(404);
         echo "Error: Physical file not found on server storage.";
         exit;
     }
+
 
     // Identify MIME-type
     $ext = strtolower(pathinfo($filepath, PATHINFO_EXTENSION));

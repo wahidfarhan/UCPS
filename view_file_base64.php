@@ -27,13 +27,18 @@ try {
         exit;
     }
 
-    $filepath = __DIR__ . '/uploads/' . $doc['secure_filename'];
+    $filepath = !empty($doc['file_path']) ? (__DIR__ . '/uploads/' . $doc['file_path']) : (__DIR__ . '/uploads/' . $doc['secure_filename']);
+
+    if (!file_exists($filepath)) {
+        $filepath = __DIR__ . '/uploads/' . $doc['secure_filename'];
+    }
 
     if (!file_exists($filepath)) {
         http_response_code(404);
         echo json_encode(["status" => "error", "message" => "Physical file not found on server disk storage."]);
         exit;
     }
+
 
     // Decrypt and convert file content to Base64 to bypass browser download interceptors (like IDM)
     $filedata = ucps_decrypt_data(file_get_contents($filepath));

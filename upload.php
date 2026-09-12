@@ -79,16 +79,14 @@ if (!in_array($real_mime, $allowed_mimes)) {
 }
 
 // 5. Filename Sanitization & SHA-256 Hashing
+$file_hash = hash_file('sha256', $file['tmp_name']);
 $hash = hash('sha256', uniqid($filename, true));
 $secure_filename = date('Ymd') . '_' . substr($hash, 0, 16) . '.' . $ext;
 
-// Create upload target folder
-$upload_dir = __DIR__ . '/uploads/';
-if (!file_exists($upload_dir)) {
-    mkdir($upload_dir, 0755, true);
-}
-
+// Create partitioned upload target directory (uploads/spooler/YYYY-MM-DD/)
+$upload_dir = ucps_get_storage_dir('spooler', $user_id);
 $target_path = $upload_dir . $secure_filename;
+$relative_path = 'spooler/' . date('Y-m-d') . '/' . $secure_filename;
 
 // 6. Encrypt file with AES-256 and save to secure buffer directory
 $raw_file_bytes = file_get_contents($file['tmp_name']);
@@ -144,12 +142,13 @@ if (file_put_contents($target_path, $encrypted_file_bytes) !== false) {
         $pay_method = $_POST['payment_method'] ?? 'Cash';
         $payment_status = ($pay_method === 'bKash') ? 'bKash_Paid' : 'Unpaid';
 
-        // 7. Insert to database queue with billing columns
+        // 7. Insert to database queue with billing & partitioned storage columns
         $stmt_insert = $pdo->prepare(
-            "INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color, is_optimized, optimized_filename) 
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO print_jobs (job_uuid, user_id, printer_id, original_filename, secure_filename, file_format, price_bdt, payment_status, status, page_size, page_range, copies, print_color, is_optimized, optimized_filename, file_path, file_hash) 
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?)"
         );
-        $stmt_insert->execute([$job_uuid, $user_id, $printer_id, $filename, $secure_filename, strtoupper($ext), $price, $payment_status, $page_size, $page_range, $copies, $print_color, $is_optimized, $optimized_filename]);
+        $stmt_insert->execute([$job_uuid, $user_id, $printer_id, $filename, $secure_filename, strtoupper($ext), $price, $payment_status, $page_size, $page_range, $copies, $print_color, $is_optimized, $optimized_filename, $relative_path, $file_hash]);
+
 
         // 8. Return response
         echo json_encode([

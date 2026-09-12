@@ -15,6 +15,7 @@ try {
         // Operator view: return all jobs targeting their printers
         $stmt = $pdo->prepare("
             SELECT j.job_id, j.job_uuid, j.original_filename, j.file_format, j.price_bdt, j.payment_status, j.status, j.upload_time,
+                   COALESCE(j.file_path, j.secure_filename) as filename,
                    p.printer_name, p.printer_id,
                    COALESCE(u.username, 'guest_student') as username
             FROM print_jobs j
@@ -24,6 +25,7 @@ try {
             ORDER BY j.upload_time DESC
             LIMIT 100
         ");
+
         $stmt->execute(["%(" . $node_id . ")%", $node_id]);
         $jobs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 

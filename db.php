@@ -98,7 +98,7 @@ try {
         }
     }
 
-    // Add avatar & google_id column to users table if missing
+    // Add avatar, google_id, storage_quota_mb & used_storage_bytes columns to users table if missing
     $check_users = $pdo->query("PRAGMA table_info(users)");
     $user_cols = [];
     while ($row = $check_users->fetch()) {
@@ -109,6 +109,12 @@ try {
     }
     if (!in_array('google_id', $user_cols)) {
         $pdo->exec("ALTER TABLE users ADD COLUMN google_id TEXT DEFAULT NULL");
+    }
+    if (!in_array('storage_quota_mb', $user_cols)) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN storage_quota_mb INTEGER DEFAULT 50");
+    }
+    if (!in_array('used_storage_bytes', $user_cols)) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN used_storage_bytes INTEGER DEFAULT 0");
     }
 
     // Add last_ping column to printers table if missing
@@ -132,12 +138,14 @@ try {
         secure_filename TEXT NOT NULL,
         file_format TEXT NOT NULL,
         file_size INTEGER DEFAULT 0,
+        file_hash TEXT DEFAULT NULL,
+        file_path TEXT DEFAULT NULL,
         uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         drive_file_id TEXT DEFAULT NULL,
         FOREIGN KEY (user_id) REFERENCES users(user_id)
     )");
 
-    // Add drive_file_id column if missing in user_documents
+    // Migration check for user_documents
     $check_docs = $pdo->query("PRAGMA table_info(user_documents)");
     $doc_cols = [];
     while ($row = $check_docs->fetch()) {
@@ -146,6 +154,29 @@ try {
     if (!in_array('drive_file_id', $doc_cols)) {
         $pdo->exec("ALTER TABLE user_documents ADD COLUMN drive_file_id TEXT DEFAULT NULL");
     }
+    if (!in_array('file_hash', $doc_cols)) {
+        $pdo->exec("ALTER TABLE user_documents ADD COLUMN file_hash TEXT DEFAULT NULL");
+    }
+    if (!in_array('file_path', $doc_cols)) {
+        $pdo->exec("ALTER TABLE user_documents ADD COLUMN file_path TEXT DEFAULT NULL");
+    }
+
+    // Migration check for print_jobs (file_path, file_hash, is_purged)
+    $check_jobs = $pdo->query("PRAGMA table_info(print_jobs)");
+    $job_cols = [];
+    while ($row = $check_jobs->fetch()) {
+        $job_cols[] = $row['name'];
+    }
+    if (!in_array('file_path', $job_cols)) {
+        $pdo->exec("ALTER TABLE print_jobs ADD COLUMN file_path TEXT DEFAULT NULL");
+    }
+    if (!in_array('file_hash', $job_cols)) {
+        $pdo->exec("ALTER TABLE print_jobs ADD COLUMN file_hash TEXT DEFAULT NULL");
+    }
+    if (!in_array('is_purged', $job_cols)) {
+        $pdo->exec("ALTER TABLE print_jobs ADD COLUMN is_purged INTEGER DEFAULT 0");
+    }
+
 
     // 5. System Logs Table (Real-Time print spooler mirror log)
     $pdo->exec("CREATE TABLE IF NOT EXISTS system_logs (
@@ -230,6 +261,47 @@ function ucps_decrypt_data($data, $key = UCPS_ENCRYPTION_KEY) {
     }
     return $data;
 }
+
+/**
+ * Resolves isolated target storage directory for modules (drive / spooler)
+ * Creates partition directories automatically if missing.
+ */
+function ucps_get_storage_dir($module, $user_id = 1) {
+    $base_dir = __DIR__ . '/uploads/';
+    if ($module === 'drive') {
+        $target = $base_dir . 'drive/user_' . intval($user_id) . '/';
+    } elseif ($module === 'spooler') {
+        $target = $base_dir . 'spooler/' . date('Y-m-d') . '/';
+    } else {
+        $target = $base_dir;
+    }
+    if (!file_exists($target)) {
+        mkdir($target, 0755, true);
+    }
+    return $target;
+}
+
+/**
+ * Validates whether user has sufficient cloud drive quota remaining (default 50MB)
+ */
+function ucps_check_user_quota($user_id, $incoming_bytes, $pdo) {
+    if (!$user_id || $user_id == 'guest') return true;
+    try {
+        $stmt_u = $pdo->prepare("SELECT storage_quota_mb FROM users WHERE user_id = ?");
+        $stmt_u->execute([$user_id]);
+        $quota_mb = $stmt_u->fetchColumn() ?: 50;
+        $max_allowed_bytes = $quota_mb * 1024 * 1024;
+
+        $stmt_s = $pdo->prepare("SELECT COALESCE(SUM(file_size), 0) FROM user_documents WHERE user_id = ?");
+        $stmt_s->execute([$user_id]);
+        $current_used_bytes = intval($stmt_s->fetchColumn());
+
+        return ($current_used_bytes + $incoming_bytes) <= $max_allowed_bytes;
+    } catch (\Exception $e) {
+        return true;
+    }
+}
+
 
 } catch (\PDOException $e) {
     header('Content-Type: application/json');
