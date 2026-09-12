@@ -81,14 +81,51 @@ print("-" * 60)
 local_printers = detect_local_printers()
 sync_printers_to_server(local_printers)
 
+def ucps_decrypt_bytes(data_bytes, key_str="ucps_secret_aes_key_2026_ewu_cloud_print_system_32bytes!"):
+    if not data_bytes.startswith(b"UCPS_ENC:"):
+        return data_bytes
+    raw = data_bytes[9:]
+    if len(raw) < 16:
+        return data_bytes
+    iv = raw[:16]
+    ciphertext = raw[16:]
+    key = key_str.encode('utf-8')[:32]
+    
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.backends import default_backend
+        cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
+        decryptor = cipher.decryptor()
+        padded = decryptor.update(ciphertext) + decryptor.finalize()
+        pad_len = padded[-1]
+        if isinstance(pad_len, int) and 1 <= pad_len <= 16:
+            return padded[:-pad_len]
+        return padded
+    except Exception:
+        pass
+    return data_bytes
+
 def download_file(url, local_path):
     try:
         with urllib.request.urlopen(url, timeout=15) as response, open(local_path, 'wb') as out_file:
             shutil.copyfileobj(response, out_file)
+        
+        # Transparently decrypt if AES-256 encrypted
+        try:
+            with open(local_path, 'rb') as f:
+                content = f.read()
+            if content.startswith(b"UCPS_ENC:"):
+                decrypted = ucps_decrypt_bytes(content)
+                with open(local_path, 'wb') as f_out:
+                    f_out.write(decrypted)
+        except Exception as ex:
+            print(f"[DECRYPT NOTICE] {ex}")
+            
         return True
     except Exception as e:
         print(f"[ERROR] Failed to download file from print buffer: {e}")
         return False
+
 
 def execute_spooler_print(file_path, file_format, printer_name=None):
     os_name = platform.system()

@@ -45,15 +45,18 @@ try {
         $mime = 'image/jpeg';
     }
 
+    $decrypted_data = ucps_decrypt_data(file_get_contents($filepath));
+
     // Force browser to render inline instead of download
     header('Content-Type: ' . $mime);
     header('Content-Disposition: inline; filename="' . basename($doc['original_filename']) . '"');
-    header('Content-Length: ' . filesize($filepath));
+    header('Content-Length: ' . strlen($decrypted_data));
     header('Cache-Control: public, max-age=600');
     
     // Output file binary stream
-    readfile($filepath);
+    echo $decrypted_data;
     exit;
+
 
 } catch (\PDOException $e) {
     http_response_code(500);

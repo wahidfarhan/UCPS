@@ -90,8 +90,13 @@ if (!file_exists($upload_dir)) {
 
 $target_path = $upload_dir . $secure_filename;
 
-// 6. Save file to secure buffer directory
-if (move_uploaded_file($file['tmp_name'], $target_path)) {
+// 6. Encrypt file with AES-256 and save to secure buffer directory
+$raw_file_bytes = file_get_contents($file['tmp_name']);
+$encrypted_file_bytes = ucps_encrypt_data($raw_file_bytes);
+
+if (file_put_contents($target_path, $encrypted_file_bytes) !== false) {
+    @unlink($file['tmp_name']);
+
     try {
         // Fetch printer to confirm validity
         $stmt_prn = $pdo->prepare("SELECT printer_name FROM printers WHERE printer_id = ?");

@@ -198,6 +198,39 @@ try {
         ");
     }
 
+// ==========================================================================
+// UCPS SYMMETRIC AES-256 FILE ENCRYPTION HELPERS
+// ==========================================================================
+define('UCPS_ENCRYPTION_KEY', 'ucps_secret_aes_key_2026_ewu_cloud_print_system_32bytes!');
+
+/**
+ * Encrypts binary data using AES-256-CBC with a randomized 16-byte IV.
+ * Prepends 'UCPS_ENC:' header for instant format detection.
+ */
+function ucps_encrypt_data($data, $key = UCPS_ENCRYPTION_KEY) {
+    if (empty($data)) return $data;
+    $iv = openssl_random_pseudo_bytes(16);
+    $ciphertext = openssl_encrypt($data, 'aes-256-cbc', substr($key, 0, 32), OPENSSL_RAW_DATA, $iv);
+    if ($ciphertext === false) return $data;
+    return "UCPS_ENC:" . $iv . $ciphertext;
+}
+
+/**
+ * Decrypts binary data if encrypted with ucps_encrypt_data.
+ * Returns raw unencrypted data as-is if not encrypted (backwards compatibility).
+ */
+function ucps_decrypt_data($data, $key = UCPS_ENCRYPTION_KEY) {
+    if (substr($data, 0, 9) === 'UCPS_ENC:') {
+        $raw = substr($data, 9);
+        if (strlen($raw) < 16) return $data;
+        $iv = substr($raw, 0, 16);
+        $ciphertext = substr($raw, 16);
+        $decrypted = openssl_decrypt($ciphertext, 'aes-256-cbc', substr($key, 0, 32), OPENSSL_RAW_DATA, $iv);
+        return ($decrypted !== false) ? $decrypted : $data;
+    }
+    return $data;
+}
+
 } catch (\PDOException $e) {
     header('Content-Type: application/json');
     http_response_code(500);
@@ -205,3 +238,4 @@ try {
     exit;
 }
 ?>
+

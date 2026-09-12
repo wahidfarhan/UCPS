@@ -68,7 +68,12 @@ if (!file_exists($upload_dir)) {
 
 $target_path = $upload_dir . $secure_filename;
 
-if (move_uploaded_file($file['tmp_name'], $target_path)) {
+$raw_file_bytes = file_get_contents($file['tmp_name']);
+$encrypted_file_bytes = ucps_encrypt_data($raw_file_bytes);
+
+if (file_put_contents($target_path, $encrypted_file_bytes) !== false) {
+    @unlink($file['tmp_name']);
+
     try {
         $stmt = $pdo->prepare("
             INSERT INTO user_documents (user_id, original_filename, secure_filename, file_format, file_size)

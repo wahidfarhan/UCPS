@@ -48,6 +48,43 @@ ACCENT_BLUE  = "#3b82f6"
 ACCENT_HOVER = "#2563eb"
 SUCCESS_GREEN = "#22c55e"
 DANGER_RED   = "#dc2626"
+
+def ucps_decrypt_bytes(data_bytes, key_str="ucps_secret_aes_key_2026_ewu_cloud_print_system_32bytes!"):
+    if not data_bytes.startswith(b"UCPS_ENC:"):
+        return data_bytes
+    raw = data_bytes[9:]
+    if len(raw) < 16:
+        return data_bytes
+    iv = raw[:16]
+    ciphertext = raw[16:]
+    key = key_str.encode('utf-8')[:32]
+    
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.backends import default_backend
+        cipher = Cipher(algorithms.AES(key), modes.CBC(iv), backend=default_backend())
+        decryptor = cipher.decryptor()
+        padded = decryptor.update(ciphertext) + decryptor.finalize()
+        pad_len = padded[-1]
+        if isinstance(pad_len, int) and 1 <= pad_len <= 16:
+            return padded[:-pad_len]
+        return padded
+    except Exception:
+        pass
+
+    try:
+        from Crypto.Cipher import AES
+        cipher = AES.new(key, AES.MODE_CBC, iv)
+        padded = cipher.decrypt(ciphertext)
+        pad_len = padded[-1]
+        if isinstance(pad_len, int) and 1 <= pad_len <= 16:
+            return padded[:-pad_len]
+        return padded
+    except Exception:
+        pass
+
+    return data_bytes
+
 WARNING_ORANGE = "#f59e0b"
 TEXT_MAIN    = "#c9d1d9"
 TEXT_MUTED   = "#8b949e"
@@ -771,7 +808,20 @@ class UCPSMainWindow(QMainWindow):
             
             self._log("SUCCESS", f"Download Success: {job['filename']}", SUCCESS_GREEN)
 
+            # Transparently decrypt file if encrypted by UCPS server
+            try:
+                with open(local_path, "rb") as enc_f:
+                    downloaded_payload = enc_f.read()
+                if downloaded_payload.startswith(b"UCPS_ENC:"):
+                    self._log("INFO", f"Decrypting AES-256 payload: {job['filename']}...")
+                    decrypted_payload = ucps_decrypt_bytes(downloaded_payload)
+                    with open(local_path, "wb") as dec_f:
+                        dec_f.write(decrypted_payload)
+            except Exception as dec_ex:
+                self._log("WARNING", f"Payload decryption check: {dec_ex}")
+
         except Exception as e:
+
             self._log("ERROR", f"Download failed: {e}", DANGER_RED)
             self._server_log(f"Download FAILED: {job['filename']} — {e}", "danger")
             self.post_job_status(job["job_id"], "Failed", job.get("printer_id"))

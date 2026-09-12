@@ -35,9 +35,10 @@ try {
         exit;
     }
 
-    // Convert file content to Base64 to bypass browser download interceptors (like IDM)
-    $filedata = file_get_contents($filepath);
+    // Decrypt and convert file content to Base64 to bypass browser download interceptors (like IDM)
+    $filedata = ucps_decrypt_data(file_get_contents($filepath));
     $base64 = base64_encode($filedata);
+
 
     echo json_encode([
         "status" => "success",
